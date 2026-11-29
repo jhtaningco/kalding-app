@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/icons";
 import { speak } from "@/lib/tts";
 import { PracticeEngine } from "../practice/[mode]/practice-engine";
+import { StreakFreezeButton } from "@/components/gamification/StreakFreezeButton";
 
 export interface WeakWordWithDetails extends WeakWordStat {
   word: Tables<"words">;
@@ -102,6 +103,16 @@ export function ProfileView({
           </p>
         </div>
       </div>
+
+      {/* Streak Freeze Alert Banner (Active when yesterday was missed) */}
+      {streak.canRepairYesterday && (
+        <StreakFreezeButton
+          repairedStreakDays={streak.repairedStreakDays}
+          missedDateStr={streak.missedYesterdayDateStr}
+          totalXp={levelInfo.totalXp}
+          className="w-full"
+        />
+      )}
 
       {/* 4 Lifetime Stats Grid */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">

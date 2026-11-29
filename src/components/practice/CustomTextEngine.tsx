@@ -332,6 +332,11 @@ export function CustomTextEngine({
     }
   };
 
+  // Monkeytype-style Tab + Enter shortcut to restart test / type again
+  const tabPressedRef = useRef(false);
+  const tabTimestampRef = useRef(0);
+  const [tabRestartHint, setTabRestartHint] = useState(false);
+
   // Restart Current Text
   const handleRestart = useCallback(() => {
     setTypedText("");
@@ -345,11 +350,6 @@ export function CustomTextEngine({
     tabPressedRef.current = false;
     setStep("typing");
   }, []);
-
-  // Monkeytype-style Tab + Enter shortcut to restart test / type again
-  const tabPressedRef = useRef(false);
-  const tabTimestampRef = useRef(0);
-  const [tabRestartHint, setTabRestartHint] = useState(false);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

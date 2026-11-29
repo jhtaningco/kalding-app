@@ -14,6 +14,7 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { CheckIcon, FlameIcon, StarIcon, BookOpenIcon } from "@/components/ui/icons";
 import { StreakCard } from "@/components/gamification/StreakCard";
+import { StreakFreezeButton } from "@/components/gamification/StreakFreezeButton";
 import { DailyGoalCard } from "@/components/gamification/DailyGoalCard";
 import { LevelCard } from "@/components/gamification/LevelCard";
 
@@ -109,6 +110,16 @@ export default async function HomePage() {
           </SpeechBubble>
         </div>
       </div>
+
+      {/* Streak Freeze Banner (Active when yesterday was missed) */}
+      {streak.canRepairYesterday && (
+        <StreakFreezeButton
+          repairedStreakDays={streak.repairedStreakDays}
+          missedDateStr={streak.missedYesterdayDateStr}
+          totalXp={totalXp}
+          className="w-full"
+        />
+      )}
 
       {/* Featured Vocabulary of the Day Hero Card */}
       {dailyWord && (
@@ -228,7 +239,7 @@ export default async function HomePage() {
       {/* Gamification Stats Widgets Grid */}
       <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-3">
         <DailyGoalCard progress={dailyGoalProgress} />
-        <StreakCard streak={streak} />
+        <StreakCard streak={streak} totalXp={totalXp} />
         <LevelCard levelInfo={levelInfo} />
       </div>
 

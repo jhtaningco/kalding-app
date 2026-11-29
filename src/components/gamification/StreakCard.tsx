@@ -1,13 +1,15 @@
 import type { StreakResult } from "@/core/streak";
 import { Card } from "@/components/ui/Card";
-import { FlameIcon, CheckIcon } from "@/components/ui/icons";
+import { FlameIcon, CheckIcon, SnowflakeIcon } from "@/components/ui/icons";
+import { StreakFreezeButton } from "./StreakFreezeButton";
 
 export interface StreakCardProps {
   streak: StreakResult;
+  totalXp?: number;
   className?: string;
 }
 
-export function StreakCard({ streak, className }: StreakCardProps) {
+export function StreakCard({ streak, totalXp = 0, className }: StreakCardProps) {
   const { currentStreak, hasPracticedToday, multiplier, recent7Days } = streak;
 
   return (
@@ -72,11 +74,25 @@ export function StreakCard({ streak, className }: StreakCardProps) {
             );
           })}
         </div>
+
+        {/* Streak Freeze Alert in Card */}
+        {streak.canRepairYesterday && (
+          <StreakFreezeButton
+            compact
+            repairedStreakDays={streak.repairedStreakDays}
+            missedDateStr={streak.missedYesterdayDateStr}
+            totalXp={totalXp}
+          />
+        )}
       </div>
 
       {/* Status banner */}
       <div className="border-border/50 text-muted border-t pt-2 text-center text-xs font-semibold">
-        {hasPracticedToday ? (
+        {streak.canRepairYesterday ? (
+          <span className="text-cyan-500 dark:text-cyan-400 flex items-center justify-center gap-1 font-extrabold">
+            <SnowflakeIcon size={12} /> Missed yesterday &bull; Freeze available
+          </span>
+        ) : hasPracticedToday ? (
           <span className="text-success-fg flex items-center justify-center gap-1 font-extrabold">
             <CheckIcon size={12} /> Practiced today &bull; Streak safe
           </span>

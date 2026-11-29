@@ -36,6 +36,14 @@ export function FlameIcon(props: IconProps) {
   );
 }
 
+export function SnowflakeIcon(props: IconProps) {
+  return (
+    <Svg {...props} strokeWidth={2}>
+      <path d="M12 2v20M17 5l-5 5-5-5M17 19l-5-5-5 5M2 12h20M5 7l5 5-5 5M19 7l-5 5 5 5" />
+    </Svg>
+  );
+}
+
 export function StarIcon(props: IconProps) {
   return (
     <Svg {...props} fill="currentColor" strokeWidth={1.5}>

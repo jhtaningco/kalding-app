@@ -11,6 +11,9 @@ export interface StreakResult {
   hasPracticedToday: boolean;
   streakPreservedYesterday: boolean;
   multiplier: number;
+  canRepairYesterday: boolean;
+  repairedStreakDays: number;
+  missedYesterdayDateStr: string;
   recent7Days: {
     date: string; // YYYY-MM-DD
     dayName: string; // e.g. "Mon", "Tue"
@@ -65,6 +68,25 @@ export function calculateStreak(
     }
   }
 
+  // 1b. Streak freeze & repair eligibility
+  let canRepairYesterday = false;
+  let repairedStreakDays = 0;
+  const missedYesterdayDateStr = yesterday;
+
+  if (!streakPreservedYesterday) {
+    const twoDaysAgo = addDays(yesterday, -1);
+    if (dateSet.has(twoDaysAgo)) {
+      canRepairYesterday = true;
+      const hypotheticalSet = new Set(dateSet);
+      hypotheticalSet.add(yesterday);
+      let hypCheck = hasPracticedToday ? today : yesterday;
+      while (hypotheticalSet.has(hypCheck)) {
+        repairedStreakDays += 1;
+        hypCheck = addDays(hypCheck, -1);
+      }
+    }
+  }
+
   // 2. Longest streak in history
   const sortedDates = Array.from(dateSet).sort(); // ascending
   let longestStreak = 0;
@@ -113,6 +135,9 @@ export function calculateStreak(
     hasPracticedToday,
     streakPreservedYesterday,
     multiplier,
+    canRepairYesterday,
+    repairedStreakDays,
+    missedYesterdayDateStr,
     recent7Days,
   };
 }

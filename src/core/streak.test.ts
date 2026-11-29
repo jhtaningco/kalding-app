@@ -41,6 +41,31 @@ describe("streak", () => {
     expect(res.currentStreak).toBe(0);
     expect(res.hasPracticedToday).toBe(false);
     expect(res.longestStreak).toBe(2);
+    expect(res.canRepairYesterday).toBe(true);
+    expect(res.repairedStreakDays).toBe(3); // 2026-11-06 (frozen) + 05 + 04 = 3 days
+    expect(res.missedYesterdayDateStr).toBe("2026-11-06");
+  });
+
+  it("calculates repairedStreakDays when practiced today but missed yesterday", () => {
+    // 2026-11-07 (today), 2026-11-06 (missed), 2026-11-05, 2026-11-04
+    const res = calculateStreak(["2026-11-07", "2026-11-05", "2026-11-04"], refToday);
+    expect(res.currentStreak).toBe(1);
+    expect(res.canRepairYesterday).toBe(true);
+    // If 2026-11-06 is repaired, streak connects 2026-11-07 + 06 + 05 + 04 = 4 days
+    expect(res.repairedStreakDays).toBe(4);
+  });
+
+  it("cannot repair yesterday if 2 days ago was also missed", () => {
+    // 2026-11-03 active, but 2026-11-06 (yesterday) and 2026-11-05 (2 days ago) missed
+    const res = calculateStreak(["2026-11-03"], refToday);
+    expect(res.canRepairYesterday).toBe(false);
+    expect(res.repairedStreakDays).toBe(0);
+  });
+
+  it("cannot repair yesterday if yesterday was already practiced", () => {
+    const res = calculateStreak(["2026-11-06"], refToday);
+    expect(res.canRepairYesterday).toBe(false);
+    expect(res.streakPreservedYesterday).toBe(true);
   });
 
   it("calculates correct multiplier at higher tiers", () => {

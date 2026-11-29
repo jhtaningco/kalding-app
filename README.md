@@ -4,7 +4,7 @@ A fast, delightfully tactile, typing-based English vocabulary learning web app. 
 
 **Tech Stack:** Next.js 16.4.5 (App Router) + React 19, TypeScript, Tailwind CSS v4, Supabase (Auth, Postgres, RLS), Anthropic Claude 3.5 Haiku (AI Semantic Grading), Spotify Embed API, and Web Speech/Audio APIs.
 
-> **Current Status:** **Production Ready & Feature-Packed**. 119/119 unit tests passing across 17 test suites, 0 TypeScript errors, 20/20 routes statically compiled and partially prerendered.
+> **Current Status:** **Production Ready & Feature-Packed**. 122/122 unit tests passing across 17 test suites, 0 TypeScript errors, 20/20 routes statically compiled and partially prerendered.
 
 ---
 
@@ -58,7 +58,8 @@ A fast, delightfully tactile, typing-based English vocabulary learning web app. 
 
 - **10 Goat-Themed Ranks:** Climb from _Kid_ and _Grazing Kid_ to _Horned Scholar_, _Mountain Climber_, and _Mythic Capra_ (`src/core/levels.ts`).
 - **Dynamic XP & Combo Bonuses:** Speed bonuses, accuracy multipliers, and streak bonuses (`src/core/scoring.ts`).
-- **Daily Streaks & Goals:** Streak freeze protection, milestone indicators, and dynamic cheer messages from Kalding (`src/core/streak.ts`, `src/core/dailyGoal.ts`).
+- **Daily Streaks & Goals:** Streak milestone indicators and dynamic cheer messages from Kalding (`src/core/streak.ts`, `src/core/dailyGoal.ts`).
+- **Streak Freeze Protection:** Missed a day? Retroactively restore your streak using earned XP (-200 XP) directly from the Home or Profile dashboard (`src/core/streak.ts`, `/api/streak/freeze`).
 
 ### 7. Tactile Audio & Keyboard Accessibility
 
@@ -208,7 +209,7 @@ Visit [http://localhost:3000](http://localhost:3000) to open the app.
 | `npm run dev`          | Launch Next.js local development server with Turbopack            |
 | `npm run build`        | Compile optimized Next.js production build (`--webpack`)          |
 | `npm run start`        | Run production server                                             |
-| `npm test`             | Run all 119 unit tests via Vitest                                 |
+| `npm test`             | Run all 122 unit tests via Vitest                                 |
 | `npm run test:watch`   | Run Vitest in interactive watch mode                              |
 | `npm run typecheck`    | Run TypeScript validation without emitting files (`tsc --noEmit`) |
 | `npm run lint`         | Run ESLint checks                                                 |
@@ -234,6 +235,7 @@ Visit [http://localhost:3000](http://localhost:3000) to open the app.
 - [x] **Feature Extension:** **Paste & Type Mode** — Custom paragraph practice with curated excerpts library, personal saved shelf, smart text normalization (bullets, quotes, dashes), and live WPM/accuracy tracking
 - [x] **Feature Extension:** **Focus Beats** — Integrated floating Spotify background player with curated presets, custom named playlists, and uninterrupted minimized playback
 - [x] **Feature Extension:** **Keyboard Flow** — Monkeytype-style <kbd>Tab</kbd> + <kbd>Enter</kbd> restart shortcut across all practice and summary screens
+- [x] **Feature Extension:** **Streak Freeze** — Spend XP to retroactively repair missed days and preserve streak progression
 - [ ] **Phase 10 (Future):** Progressive Web App (PWA) offline support, Expo React Native mobile companion app, and additional language packs.
 
 ---

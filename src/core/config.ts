@@ -31,6 +31,11 @@ export const DAILY = {
   newWordsLimit: 10,
 } as const;
 
+export const STREAK = {
+  /** Cost in XP to activate a Streak Freeze and repair 1 missed day. */
+  freezeCostXp: 200,
+} as const;
+
 export const SRS = {
   /** Interval after the first correct answer. */
   firstIntervalDays: 1,
