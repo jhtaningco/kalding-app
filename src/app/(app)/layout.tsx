@@ -10,6 +10,7 @@ import { SpeechBubble } from "@/components/kalding/SpeechBubble";
 import { ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { SpotifyFocusPlayer } from "@/components/music/SpotifyFocusPlayer";
+import { BreathTimer } from "@/components/practice/BreathTimer";
 
 export const instant = false;
 
@@ -82,6 +83,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key`}
       <AppHeader streak={currentStreak} points={totalXp} />
       <main className="flex flex-1 flex-col">{children}</main>
       <SpotifyFocusPlayer />
+      <BreathTimer />
     </div>
   );
 }

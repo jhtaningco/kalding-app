@@ -6,12 +6,16 @@ import { createClient } from "@/lib/supabase/client";
 import { useTheme } from "@/hooks/useTheme";
 import { isSoundEnabled as getSoundEnabled, setSoundEnabled as saveSoundEnabled } from "@/lib/sounds";
 import { isVoiceEnabled as getVoiceEnabled, setVoiceEnabled as saveVoiceEnabled } from "@/lib/tts";
+import {
+  isBreathTimerEnabled as getBreathTimerEnabled,
+  setBreathTimerEnabled as saveBreathTimerEnabled,
+} from "@/lib/breathTimer";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Kalding, type KaldingMood } from "@/components/kalding/Kalding";
 import { SpeechBubble } from "@/components/kalding/SpeechBubble";
-import { CheckIcon, SunIcon, MoonIcon, SpeakerIcon } from "@/components/ui/icons";
+import { CheckIcon, SunIcon, MoonIcon, SpeakerIcon, ClockIcon } from "@/components/ui/icons";
 
 interface SettingsFormProps {
   initialDisplayName: string;
@@ -44,6 +48,7 @@ export function SettingsForm({
   const [language] = useState(initialLanguage);
   const [soundEnabled, setSoundEnabled] = useState(() => getSoundEnabled());
   const [voiceEnabled, setVoiceEnabled] = useState(() => getVoiceEnabled());
+  const [breathTimerEnabled, setBreathTimerEnabled] = useState(() => getBreathTimerEnabled());
 
   const handleToggleSound = () => {
     const nextVal = !soundEnabled;
@@ -55,6 +60,12 @@ export function SettingsForm({
     const nextVal = !voiceEnabled;
     setVoiceEnabled(nextVal);
     saveVoiceEnabled(nextVal);
+  };
+
+  const handleToggleBreathTimer = () => {
+    const nextVal = !breathTimerEnabled;
+    setBreathTimerEnabled(nextVal);
+    saveBreathTimerEnabled(nextVal);
   };
 
   const [isSaving, setIsSaving] = useState(false);
@@ -254,6 +265,26 @@ export function SettingsForm({
             >
               <SpeakerIcon size={16} />
               {voiceEnabled ? "Enabled" : "Muted"}
+            </button>
+          </div>
+
+          {/* Floating Breath Timer Row */}
+          <div className="flex items-center justify-between border-t border-border/60 pt-3">
+            <div className="flex flex-col">
+              <span className="text-foreground text-sm font-bold">Floating Breath Timer</span>
+              <span className="text-muted text-xs">Show a hold-to-time inhale &amp; exhale counter in the bottom-left corner</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleBreathTimer}
+              className={`flex items-center gap-2 rounded-xl border-2 px-3.5 py-2 text-xs font-black transition-colors ${
+                breathTimerEnabled
+                  ? "border-success-border bg-success-bg text-success-fg"
+                  : "border-border bg-card text-muted"
+              }`}
+            >
+              <ClockIcon size={16} />
+              {breathTimerEnabled ? "Shown" : "Hidden"}
             </button>
           </div>
         </Card>

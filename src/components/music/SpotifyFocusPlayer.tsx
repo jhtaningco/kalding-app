@@ -36,6 +36,7 @@ function getDefaultEmbedUrl(): string {
 export function SpotifyFocusPlayer() {
   const [isOpen, setIsOpen] = useState(false);
   const [hasInteracted, setHasInteracted] = useState(false);
+  const [hasLoadedPlayer, setHasLoadedPlayer] = useState(false);
 
   const [activePresetId, setActivePresetId] = useState<string>(() => {
     if (typeof window === "undefined") return DEFAULT_SPOTIFY_PRESET.id;
@@ -104,7 +105,10 @@ export function SpotifyFocusPlayer() {
         e.preventDefault();
         setIsOpen((prev) => {
           const next = !prev;
-          if (next) setHasInteracted(true);
+          if (next) {
+            setHasInteracted(true);
+            setHasLoadedPlayer(true);
+          }
           return next;
         });
       }
@@ -117,6 +121,13 @@ export function SpotifyFocusPlayer() {
   const handleOpen = () => {
     setIsOpen(true);
     setHasInteracted(true);
+    setHasLoadedPlayer(true);
+  };
+
+  const handleUnloadPlayer = () => {
+    setHasLoadedPlayer(false);
+    setHasInteracted(false);
+    setIsOpen(false);
   };
 
   const handleSelectPreset = (preset: SpotifyPreset) => {
@@ -297,14 +308,26 @@ export function SpotifyFocusPlayer() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              className="text-muted hover:bg-border/60 hover:text-foreground flex size-7 items-center justify-center rounded-xl transition-colors"
-              title="Minimize player — music keeps playing! (Alt+M)"
-            >
-              <XIcon size={16} />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {hasLoadedPlayer && (
+                <button
+                  type="button"
+                  onClick={handleUnloadPlayer}
+                  className="text-muted hover:bg-danger/10 hover:text-danger-fg rounded-xl px-2 py-1 text-[10px] font-black transition-colors"
+                  title="Stop music and unload Spotify iframe to free memory"
+                >
+                  Unload
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                className="text-muted hover:bg-border/60 hover:text-foreground flex size-7 items-center justify-center rounded-xl transition-colors"
+                title="Minimize player — music keeps playing! (Alt+M)"
+              >
+                <XIcon size={16} />
+              </button>
+            </div>
           </div>
 
           {/* Preset Pills & Custom Playlists Bar */}
@@ -504,18 +527,20 @@ export function SpotifyFocusPlayer() {
             </form>
           )}
 
-          {/* Spotify Official Embed iframe (Never unmounted so audio streams continuously) */}
-          <div className="overflow-hidden rounded-2xl border border-border/80 shadow-inner bg-background/60">
-            <iframe
-              src={embedUrl}
-              width="100%"
-              height="152"
-              allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
-              loading="lazy"
-              title="Spotify Embed Focus Player"
-              className="w-full border-0"
-            />
-          </div>
+          {/* Spotify Official Embed iframe (Lazy-mounted on open; unmounted on Unload to free RAM) */}
+          {hasLoadedPlayer && (
+            <div className="overflow-hidden rounded-2xl border border-border/80 shadow-inner bg-background/60">
+              <iframe
+                src={embedUrl}
+                width="100%"
+                height="152"
+                allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+                loading="lazy"
+                title="Spotify Embed Focus Player"
+                className="w-full border-0"
+              />
+            </div>
+          )}
 
           {/* Helper Tips Footer */}
           <div className="flex items-center justify-between text-[10px] font-bold text-muted px-1">
