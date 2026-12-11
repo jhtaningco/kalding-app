@@ -9,8 +9,28 @@ import { ClockIcon, RefreshIcon } from "@/components/ui/icons";
 
 type BreathPhase = "inhale" | "exhale";
 
+const BREATH_TIMER_OPEN_KEY = "kalding_breath_timer_open";
+
+function readStoredOpen(): boolean {
+  try {
+    // Default to open unless the user explicitly closed it
+    return localStorage.getItem(BREATH_TIMER_OPEN_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function writeStoredOpen(open: boolean): void {
+  try {
+    localStorage.setItem(BREATH_TIMER_OPEN_KEY, open ? "true" : "false");
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function BreathTimer() {
   const [enabled, setEnabled] = useState(false);
+  const [isOpen, setIsOpen] = useState(true);
   const [isHolding, setIsHolding] = useState(false);
   const [phase, setPhase] = useState<BreathPhase>("inhale");
   const [elapsedMs, setElapsedMs] = useState(0);
@@ -21,15 +41,24 @@ export function BreathTimer() {
   const rafRef = useRef<number | null>(null);
   const phaseRef = useRef<BreathPhase>("inhale");
 
+  const updateOpen = useCallback((open: boolean) => {
+    setIsOpen(open);
+    writeStoredOpen(open);
+  }, []);
+
   // Sync enabled state from localStorage + settings toggle events
   useEffect(() => {
     const sync = () => setEnabled(isBreathTimerEnabled());
     sync();
+    // Read after mount to avoid a Next.js hydration mismatch
+    setIsOpen(readStoredOpen());
 
     const handleCustomEvent = (e: Event) => {
       const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
       if (typeof detail?.enabled === "boolean") {
         setEnabled(detail.enabled);
+        // Turning it on from Settings should always show the full timer
+        if (detail.enabled) updateOpen(true);
       } else {
         sync();
       }
@@ -41,7 +70,7 @@ export function BreathTimer() {
       window.removeEventListener(BREATH_TIMER_EVENT, handleCustomEvent);
       window.removeEventListener("storage", sync);
     };
-  }, []);
+  }, [updateOpen]);
 
   const stopHold = useCallback(() => {
     if (startTimeRef.current === null) return;
@@ -114,6 +143,21 @@ export function BreathTimer() {
 
   if (!enabled) return null;
 
+  // Collapsed: small floating launcher in the same corner
+  if (!isOpen) {
+    return (
+      <button
+        type="button"
+        onClick={() => updateOpen(true)}
+        aria-label="Show breath timer"
+        title="Show breath timer"
+        className="border-border bg-card/95 text-primary hover:border-primary/60 fixed bottom-4 left-4 z-40 flex size-10 cursor-pointer items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md transition-colors select-none print:hidden"
+      >
+        <ClockIcon size={16} />
+      </button>
+    );
+  }
+
   const formatSec = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
   return (
@@ -155,6 +199,26 @@ export function BreathTimer() {
                 <RefreshIcon size={11} />
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => updateOpen(false)}
+              className="text-muted hover:text-foreground flex size-5 items-center justify-center rounded-full transition-colors"
+              aria-label="Close breath timer"
+              title="Close (click the clock button to show again)"
+            >
+              <svg
+                width="11"
+                height="11"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="3"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
           </div>
         </div>
 
