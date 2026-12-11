@@ -8,14 +8,25 @@ import { speak } from "@/lib/tts";
 import { calculateWpm } from "@/core/wpm";
 import {
   PRESET_CUSTOM_TEXTS,
+  PRESET_CATEGORIES,
   normalizeCustomText,
   getCustomTextStats,
   calculateCustomTextScore,
   createSavedCustomText,
+  updateSavedCustomText,
+  recordSavedTextPractice,
+  createCustomCategory,
+  normalizeSavedCategory,
+  getCategoryLabel,
   filterCustomPresets,
+  filterSavedTexts,
+  splitIntoParagraphs,
+  aggregateLoopSession,
+  type CustomCategory,
   type CustomTextPreset,
   type SavedCustomText,
   type CustomTextScoreResult,
+  type LoopRepRecord,
 } from "@/core/customTyping";
 import { Kalding, type KaldingMood } from "@/components/kalding/Kalding";
 import { SpeechBubble } from "@/components/kalding/SpeechBubble";
@@ -33,9 +44,16 @@ import {
   BookmarkIcon,
   TrashIcon,
   CheckIcon,
+  PencilIcon,
+  PlusIcon,
+  TagIcon,
+  XIcon,
+  RepeatIcon,
 } from "@/components/ui/icons";
 
 const STORAGE_KEY_SAVED_TEXTS = "kalding_saved_custom_texts";
+const STORAGE_KEY_CUSTOM_CATEGORIES = "kalding_custom_categories";
+const STORAGE_KEY_PRESET_REPEAT_COUNTS = "kalding_preset_repeat_counts";
 
 export interface CustomTextEngineProps {
   initialPoints?: number;
@@ -44,7 +62,15 @@ export interface CustomTextEngineProps {
 }
 
 type ModeStep = "setup" | "typing" | "summary";
-type CategoryFilter = "all" | "speech" | "literature" | "philosophy" | "lore" | "saved";
+type CategoryFilter =
+  | "all"
+  | "interview"
+  | "prayers"
+  | "speech"
+  | "literature"
+  | "philosophy"
+  | "lore"
+  | "saved";
 
 export function CustomTextEngine({
   initialPoints = 0,
@@ -56,11 +82,19 @@ export function CustomTextEngine({
   const [step, setStep] = useState<ModeStep>("setup");
   const [inputText, setInputText] = useState("");
   const [inputTitle, setInputTitle] = useState("");
+  const [inputCategory, setInputCategory] = useState<string>("other");
   const [activeTitle, setActiveTitle] = useState("Custom Paragraph");
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [editingSavedId, setEditingSavedId] = useState<string | null>(null);
   const [autoClean, setAutoClean] = useState(true);
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>("all");
+  const [savedCategoryFilter, setSavedCategoryFilter] = useState<string>("all");
+  const [savedSearchQuery, setSavedSearchQuery] = useState("");
+  const [showAddCategory, setShowAddCategory] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState("");
+  const [categoryError, setCategoryError] = useState<string | null>(null);
   const [saveToast, setSaveToast] = useState<string | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   // User-saved custom excerpts stored in localStorage
   const [savedTexts, setSavedTexts] = useState<SavedCustomText[]>(() => {
@@ -73,15 +107,52 @@ export function CustomTextEngine({
     }
   });
 
+  // User-created custom categories stored in localStorage
+  const [customCategories, setCustomCategories] = useState<CustomCategory[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_CUSTOM_CATEGORIES);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Global repeat counts for curated presets (stored in localStorage) and ad-hoc pasted text
+  const [presetRepeatCounts, setPresetRepeatCounts] = useState<Record<string, number>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY_PRESET_REPEAT_COUNTS);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const [adhocRepeatCount, setAdhocRepeatCount] = useState(0);
+
+  const allCategories: CustomCategory[] = [...PRESET_CATEGORIES, ...customCategories];
+
   // Save texts to localStorage whenever updated
-  const persistSavedTexts = (newTexts: SavedCustomText[]) => {
+  const persistSavedTexts = useCallback((newTexts: SavedCustomText[]) => {
     setSavedTexts(newTexts);
     try {
       localStorage.setItem(STORAGE_KEY_SAVED_TEXTS, JSON.stringify(newTexts));
     } catch (e) {
       console.error("Failed to save custom texts to localStorage:", e);
     }
-  };
+  }, []);
+
+  // Save custom categories to localStorage whenever updated
+  const persistCustomCategories = useCallback((newCategories: CustomCategory[]) => {
+    setCustomCategories(newCategories);
+    try {
+      localStorage.setItem(STORAGE_KEY_CUSTOM_CATEGORIES, JSON.stringify(newCategories));
+    } catch (e) {
+      console.error("Failed to save custom categories to localStorage:", e);
+    }
+  }, []);
 
   // Live typing state
   const [targetText, setTargetText] = useState("");
@@ -89,6 +160,17 @@ export function CustomTextEngine({
   const startTimeRef = useRef<number | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [mistakeCount, setMistakeCount] = useState(0);
+
+  // Paragraph-by-paragraph loop mode state
+  const [paragraphLoopMode, setParagraphLoopMode] = useState(false);
+  const [loopParagraphs, setLoopParagraphs] = useState<string[]>([]);
+  const [currentParagraphIndex, setCurrentParagraphIndex] = useState(0);
+  const [loopReps, setLoopReps] = useState<LoopRepRecord[]>([]);
+  const [lastRepFeedback, setLastRepFeedback] = useState<{
+    repNumber: number;
+    netWpm: number;
+    accuracy: number;
+  } | null>(null);
 
   // Gamification state
   const [currentPoints, setCurrentPoints] = useState(initialPoints);
@@ -105,54 +187,91 @@ export function CustomTextEngine({
   // Text stats for setup screen
   const textStats = getCustomTextStats(inputText);
   const hasEnoughWords = textStats.wordCount >= 3;
+  const detectedParagraphs = splitIntoParagraphs(
+    autoClean
+      ? normalizeCustomText(inputText)
+      : inputText.replace(/[\u2022\u25E6\u2023\u2043\u2219\u25CF]/g, "-").trim(),
+  );
+  const globalRepeatCount = editingSavedId
+    ? (savedTexts.find((s) => s.id === editingSavedId)?.practiceCount ?? 0)
+    : selectedPresetId
+      ? (presetRepeatCounts[selectedPresetId] ?? 0)
+      : adhocRepeatCount;
+  const filteredSavedTexts = filterSavedTexts(
+    savedTexts,
+    savedCategoryFilter,
+    savedSearchQuery,
+  );
 
   // Handle Preset Selection
   const handleSelectPreset = (preset: CustomTextPreset) => {
+    setEditingSavedId(null);
     setSelectedPresetId(preset.id);
     setActiveTitle(preset.title);
     setInputTitle(preset.title);
+    setInputCategory(preset.category);
     setInputText(preset.text);
   };
 
-  // Handle Saved Text Selection
+  // Handle Saved Text Selection (loads for typing or editing)
   const handleSelectSavedText = (saved: SavedCustomText) => {
+    setEditingSavedId(saved.id);
     setSelectedPresetId(saved.id);
     setActiveTitle(saved.title);
     setInputTitle(saved.title);
+    setInputCategory(normalizeSavedCategory(saved.category));
     setInputText(saved.text);
   };
 
-  // Handle Save to Library
-  const handleSaveToLibrary = () => {
+  const showToast = (message: string) => {
+    setSaveToast(message);
+    setTimeout(() => setSaveToast(null), 2500);
+  };
+
+  // Handle Save or Update in Library
+  const handleSaveToLibrary = (saveAsNew = false) => {
     if (!hasEnoughWords) return;
     const finalTitle = inputTitle.trim() || activeTitle || "Custom Excerpt";
-    const newEntry = createSavedCustomText(finalTitle, inputText);
 
-    // Update if already saved, otherwise prepend
-    const existingIndex = savedTexts.findIndex(
-      (s) =>
-        s.id === selectedPresetId ||
-        (s.text.trim() === newEntry.text.trim() && s.title === newEntry.title),
-    );
-
-    let updated: SavedCustomText[];
-    if (existingIndex >= 0) {
-      updated = [...savedTexts];
-      updated[existingIndex] = {
-        ...updated[existingIndex],
-        title: finalTitle,
-        text: newEntry.text,
-        wordCount: newEntry.wordCount,
-      };
-    } else {
-      updated = [newEntry, ...savedTexts];
-      setSelectedPresetId(newEntry.id);
+    if (!saveAsNew && editingSavedId) {
+      const existingIndex = savedTexts.findIndex((s) => s.id === editingSavedId);
+      if (existingIndex >= 0) {
+        const updatedItem = updateSavedCustomText(savedTexts[existingIndex], {
+          title: finalTitle,
+          text: inputText,
+          category: inputCategory,
+        });
+        const updated = [...savedTexts];
+        updated[existingIndex] = updatedItem;
+        persistSavedTexts(updated);
+        setActiveTitle(updatedItem.title);
+        setInputTitle(updatedItem.title);
+        showToast("Changes saved!");
+        return;
+      }
     }
 
+    const newEntry = createSavedCustomText(finalTitle, inputText, {
+      category: inputCategory,
+    });
+    const updated = [newEntry, ...savedTexts];
     persistSavedTexts(updated);
-    setActiveTitle(finalTitle);
-    setSaveToast("Saved to library!");
-    setTimeout(() => setSaveToast(null), 2500);
+    setEditingSavedId(newEntry.id);
+    setSelectedPresetId(newEntry.id);
+    setActiveTitle(newEntry.title);
+    setInputTitle(newEntry.title);
+    showToast(saveAsNew ? "Saved as new excerpt!" : "Saved to library!");
+  };
+
+  // Handle Cancel Edit
+  const handleCancelEdit = () => {
+    setEditingSavedId(null);
+    setSelectedPresetId(null);
+    setAdhocRepeatCount(0);
+    setActiveTitle("Custom Paragraph");
+    setInputTitle("");
+    setInputText("");
+    setInputCategory("other");
   };
 
   // Handle Delete Saved Text
@@ -160,11 +279,54 @@ export function CustomTextEngine({
     e.stopPropagation();
     const updated = savedTexts.filter((s) => s.id !== id);
     persistSavedTexts(updated);
-    if (selectedPresetId === id) {
+    if (selectedPresetId === id || editingSavedId === id) {
+      setEditingSavedId(null);
       setSelectedPresetId(null);
       setActiveTitle("Custom Paragraph");
       setInputTitle("");
     }
+  };
+
+  // Handle Add Custom Category
+  const handleAddCategory = () => {
+    const result = createCustomCategory(newCategoryName, allCategories);
+    if (result.error || !result.category) {
+      setCategoryError(result.error || "Invalid category name.");
+      return;
+    }
+    const updated = [...customCategories, result.category];
+    persistCustomCategories(updated);
+    setInputCategory(result.category.id);
+    if (selectedCategory === "saved") {
+      setSavedCategoryFilter(result.category.id);
+    }
+    setNewCategoryName("");
+    setCategoryError(null);
+    setShowAddCategory(false);
+    showToast(`Added "${result.category.label}" category!`);
+  };
+
+  // Handle Delete Custom Category
+  const handleDeleteCustomCategory = (catId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const updatedCats = customCategories.filter((c) => c.id !== catId);
+    persistCustomCategories(updatedCats);
+
+    // Reassign any saved texts in this category to "other"
+    const hasAffectedTexts = savedTexts.some(
+      (t) => normalizeSavedCategory(t.category) === catId,
+    );
+    if (hasAffectedTexts) {
+      const updatedTexts = savedTexts.map((t) =>
+        normalizeSavedCategory(t.category) === catId
+          ? { ...t, category: "other" }
+          : t,
+      );
+      persistSavedTexts(updatedTexts);
+    }
+
+    if (inputCategory === catId) setInputCategory("other");
+    if (savedCategoryFilter === catId) setSavedCategoryFilter("all");
   };
 
   // Start Typing
@@ -174,7 +336,23 @@ export function CustomTextEngine({
     const preparedText = autoClean
       ? normalizeCustomText(inputText)
       : inputText.replace(/[\u2022\u25E6\u2023\u2043\u2219\u25CF]/g, "-").trim();
-    setTargetText(preparedText);
+
+    if (paragraphLoopMode) {
+      const paragraphs = splitIntoParagraphs(preparedText);
+      const safeParagraphs = paragraphs.length > 0 ? paragraphs : [preparedText];
+      setLoopParagraphs(safeParagraphs);
+      setCurrentParagraphIndex(0);
+      setLoopReps([]);
+      setLastRepFeedback(null);
+      setTargetText(safeParagraphs[0]);
+    } else {
+      setLoopParagraphs([]);
+      setCurrentParagraphIndex(0);
+      setLoopReps([]);
+      setLastRepFeedback(null);
+      setTargetText(preparedText);
+    }
+
     setTypedText("");
     setMistakeCount(0);
     startTimeRef.current = null;
@@ -185,48 +363,71 @@ export function CustomTextEngine({
     setStep("typing");
   };
 
-  // Handle Mistake
-  const handleMistake = useCallback(() => {
-    setMistakeCount((prev) => prev + 1);
-    playWrongSound();
-  }, []);
-
-  // Complete Run
-  const handleComplete = useCallback(
-    async (completedTypedText: string) => {
-      const now = Date.now();
-      if (wpmIntervalRef.current) {
-        clearInterval(wpmIntervalRef.current);
-      }
-
-      const elapsedMs = startTimeRef.current
-        ? Math.max(1000, now - startTimeRef.current)
-        : 1000;
-      const finalSec = Math.max(1, Math.round(elapsedMs / 1000));
+  // Finalize session, calculate XP, and persist stats
+  const finalizeSession = useCallback(
+    async (params: {
+      wordCount: number;
+      netWpm: number;
+      grossWpm: number;
+      accuracy: number;
+      elapsedMs: number;
+      errors: number;
+      typedTextForAttempt: string;
+    }) => {
+      const finalSec = Math.max(1, Math.round(params.elapsedMs / 1000));
       setElapsedSeconds(finalSec);
-
-      const metrics = calculateWpm({
-        charactersTyped: completedTypedText.length,
-        errors: mistakeCount,
-        timeMs: elapsedMs,
-      });
+      setMistakeCount(params.errors);
       setFinalWpm({
-        netWpm: metrics.netWpm,
-        grossWpm: metrics.grossWpm,
-        accuracy: metrics.accuracy,
+        netWpm: params.netWpm,
+        grossWpm: params.grossWpm,
+        accuracy: params.accuracy,
       });
 
-      const words = targetText.split(/\s+/).filter(Boolean).length;
       const score = calculateCustomTextScore({
-        wordCount: words,
-        accuracy: metrics.accuracy,
-        netWpm: metrics.netWpm,
+        wordCount: params.wordCount,
+        accuracy: params.accuracy,
+        netWpm: params.netWpm,
         streakDays: currentStreak,
       });
       setScoreResult(score);
 
       playLevelUpSound();
       setStep("summary");
+
+      // Record global repeat count & best WPM
+      if (editingSavedId) {
+        setSavedTexts((prev) => {
+          const updated = prev.map((item) =>
+            item.id === editingSavedId
+              ? recordSavedTextPractice(item, params.netWpm)
+              : item,
+          );
+          try {
+            localStorage.setItem(STORAGE_KEY_SAVED_TEXTS, JSON.stringify(updated));
+          } catch (e) {
+            console.error("Failed to update practice stats:", e);
+          }
+          return updated;
+        });
+      } else if (selectedPresetId) {
+        setPresetRepeatCounts((prev) => {
+          const updated = {
+            ...prev,
+            [selectedPresetId]: (prev[selectedPresetId] ?? 0) + 1,
+          };
+          try {
+            localStorage.setItem(
+              STORAGE_KEY_PRESET_REPEAT_COUNTS,
+              JSON.stringify(updated),
+            );
+          } catch (e) {
+            console.error("Failed to update preset repeat count:", e);
+          }
+          return updated;
+        });
+      } else {
+        setAdhocRepeatCount((prev) => prev + 1);
+      }
 
       // Save to database & update gamification if user is logged in
       if (userId) {
@@ -236,10 +437,10 @@ export function CustomTextEngine({
             supabase,
             userId,
             pointsEarned: score.totalPoints,
-            wordCount: words,
-            accuracy: metrics.accuracy,
-            timeMs: elapsedMs,
-            typedText: completedTypedText,
+            wordCount: params.wordCount,
+            accuracy: params.accuracy,
+            timeMs: params.elapsedMs,
+            typedText: params.typedTextForAttempt,
           });
 
           const newPoints = currentPoints + score.totalPoints;
@@ -248,7 +449,6 @@ export function CustomTextEngine({
             setCurrentStreak(1);
           }
 
-          // Notify AppHeader and other components
           if (typeof window !== "undefined") {
             window.dispatchEvent(
               new CustomEvent("kalding-points-update", {
@@ -263,7 +463,120 @@ export function CustomTextEngine({
         }
       }
     },
-    [currentPoints, currentStreak, mistakeCount, supabase, targetText, userId],
+    [currentPoints, currentStreak, editingSavedId, selectedPresetId, supabase, userId],
+  );
+
+  // Switch paragraph in Paragraph Loop Mode
+  const handleSwitchParagraph = (nextIndex: number) => {
+    if (nextIndex < 0 || nextIndex >= loopParagraphs.length) return;
+    if (wpmIntervalRef.current) {
+      clearInterval(wpmIntervalRef.current);
+    }
+    setCurrentParagraphIndex(nextIndex);
+    setTargetText(loopParagraphs[nextIndex]);
+    setTypedText("");
+    setMistakeCount(0);
+    startTimeRef.current = null;
+    setElapsedSeconds(0);
+    setLiveWpm(0);
+    setLastRepFeedback(null);
+  };
+
+  // Finish Paragraph Loop Mode session whenever the user decides
+  const handleFinishLoopSession = async () => {
+    if (wpmIntervalRef.current) {
+      clearInterval(wpmIntervalRef.current);
+    }
+    if (loopReps.length === 0) {
+      setStep("setup");
+      return;
+    }
+    const totals = aggregateLoopSession(loopReps);
+    await finalizeSession({
+      wordCount: totals.totalWords,
+      netWpm: totals.averageNetWpm,
+      grossWpm: totals.averageNetWpm,
+      accuracy: totals.averageAccuracy,
+      elapsedMs: totals.totalTimeMs,
+      errors: totals.totalErrors,
+      typedTextForAttempt: loopReps[loopReps.length - 1].typedText,
+    });
+  };
+
+  // Handle Mistake
+  const handleMistake = useCallback(() => {
+    setMistakeCount((prev) => prev + 1);
+    playWrongSound();
+  }, []);
+
+  // Complete Run (or complete 1 rep in Paragraph Loop Mode)
+  const handleComplete = useCallback(
+    async (completedTypedText: string) => {
+      const now = Date.now();
+      if (wpmIntervalRef.current) {
+        clearInterval(wpmIntervalRef.current);
+      }
+
+      const elapsedMs = startTimeRef.current
+        ? Math.max(1000, now - startTimeRef.current)
+        : 1000;
+
+      const metrics = calculateWpm({
+        charactersTyped: completedTypedText.length,
+        errors: mistakeCount,
+        timeMs: elapsedMs,
+      });
+      const words = targetText.split(/\s+/).filter(Boolean).length;
+
+      if (paragraphLoopMode) {
+        const repRecord: LoopRepRecord = {
+          paragraphIndex: currentParagraphIndex,
+          wordCount: words,
+          netWpm: metrics.netWpm,
+          accuracy: metrics.accuracy,
+          timeMs: elapsedMs,
+          errors: mistakeCount,
+          typedText: completedTypedText,
+        };
+        const nextReps = [...loopReps, repRecord];
+        const countForThisPara = nextReps.filter(
+          (r) => r.paragraphIndex === currentParagraphIndex,
+        ).length;
+        setLoopReps(nextReps);
+        setLastRepFeedback({
+          repNumber: countForThisPara,
+          netWpm: metrics.netWpm,
+          accuracy: metrics.accuracy,
+        });
+
+        playLevelUpSound();
+        // Reset typing state immediately so the user can repeat right away
+        setTypedText("");
+        setMistakeCount(0);
+        startTimeRef.current = null;
+        setElapsedSeconds(0);
+        setLiveWpm(0);
+        return;
+      }
+
+      await finalizeSession({
+        wordCount: words,
+        netWpm: metrics.netWpm,
+        grossWpm: metrics.grossWpm,
+        accuracy: metrics.accuracy,
+        elapsedMs,
+        errors: mistakeCount,
+        typedTextForAttempt: completedTypedText,
+      });
+    },
+    [
+      currentParagraphIndex,
+      finalizeSession,
+      loopReps,
+      mistakeCount,
+      paragraphLoopMode,
+      targetText,
+    ],
   );
 
   // Handle Live Typing Change
@@ -337,7 +650,7 @@ export function CustomTextEngine({
   const tabTimestampRef = useRef(0);
   const [tabRestartHint, setTabRestartHint] = useState(false);
 
-  // Restart Current Text
+  // Restart Current Text (or restart current paragraph / loop session)
   const handleRestart = useCallback(() => {
     setTypedText("");
     setMistakeCount(0);
@@ -348,8 +661,14 @@ export function CustomTextEngine({
     setFinalWpm(null);
     setTabRestartHint(false);
     tabPressedRef.current = false;
+    if (step === "summary" && paragraphLoopMode && loopParagraphs.length > 0) {
+      setCurrentParagraphIndex(0);
+      setLoopReps([]);
+      setLastRepFeedback(null);
+      setTargetText(loopParagraphs[0]);
+    }
     setStep("typing");
-  }, []);
+  }, [loopParagraphs, paragraphLoopMode, step]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -515,6 +834,8 @@ export function CustomTextEngine({
                     {(
                       [
                         { id: "all", label: "All Curated" },
+                        { id: "interview", label: "Interview" },
+                        { id: "prayers", label: "Prayers" },
                         { id: "speech", label: "Speeches" },
                         { id: "literature", label: "Literature" },
                         { id: "philosophy", label: "Philosophy" },
@@ -544,51 +865,174 @@ export function CustomTextEngine({
 
                 {/* Content: Either User Saved Texts or Curated Presets */}
                 {selectedCategory === "saved" ? (
-                  savedTexts.length === 0 ? (
-                    <div className="border-border/80 bg-background/50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center">
-                      <BookmarkIcon size={24} className="text-muted mb-2" />
-                      <p className="text-foreground text-sm font-bold">
-                        No saved excerpts yet
-                      </p>
-                      <p className="text-muted text-xs max-w-sm mt-1">
-                        Paste any paragraph in the box below and click &ldquo;Save to Library&rdquo; to keep it handy here anytime.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 max-h-56 overflow-y-auto pr-1">
-                      {savedTexts.map((saved) => {
-                        const isSelected = selectedPresetId === saved.id;
-                        return (
-                          <div
-                            key={saved.id}
-                            onClick={() => handleSelectSavedText(saved)}
-                            className={`group relative flex flex-col justify-between gap-2 rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${
-                              isSelected
-                                ? "border-primary bg-primary/10 shadow-sm"
-                                : "border-border/80 bg-background/60 hover:border-primary/60 hover:bg-card"
-                            }`}
-                          >
-                            <div className="flex flex-col gap-1 pr-6">
-                              <span className="text-foreground text-xs font-black line-clamp-1">
-                                {saved.title}
-                              </span>
-                              <span className="text-muted text-[10px] font-bold">
-                                {saved.wordCount} words • {new Date(saved.createdAt).toLocaleDateString()}
-                              </span>
+                  <div className="flex flex-col gap-3">
+                    {/* Sub-filter by category + search */}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSavedCategoryFilter("all")}
+                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-all ${
+                            savedCategoryFilter === "all"
+                              ? "border-primary bg-primary/15 text-primary"
+                              : "border-border/80 bg-background/60 text-muted hover:text-foreground"
+                          }`}
+                        >
+                          All ({savedTexts.length})
+                        </button>
+                        {allCategories.map((cat) => {
+                          const count = savedTexts.filter(
+                            (t) => normalizeSavedCategory(t.category) === cat.id,
+                          ).length;
+                          const isActive = savedCategoryFilter === cat.id;
+                          return (
+                            <div key={cat.id} className="inline-flex items-center">
+                              <button
+                                type="button"
+                                onClick={() => setSavedCategoryFilter(cat.id)}
+                                className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-all ${
+                                  isActive
+                                    ? "border-primary bg-primary/15 text-primary"
+                                    : "border-border/80 bg-background/60 text-muted hover:text-foreground"
+                                }`}
+                              >
+                                <span>{cat.label}</span>
+                                {count > 0 && (
+                                  <span className="opacity-75">({count})</span>
+                                )}
+                                {!cat.isPreset && (
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={(e) => handleDeleteCustomCategory(cat.id, e)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        handleDeleteCustomCategory(
+                                          cat.id,
+                                          e as unknown as React.MouseEvent,
+                                        );
+                                      }
+                                    }}
+                                    className="ml-0.5 rounded-full p-0.5 hover:bg-danger/20 hover:text-danger-fg"
+                                    title={`Delete "${cat.label}" category`}
+                                  >
+                                    <XIcon size={10} />
+                                  </span>
+                                )}
+                              </button>
                             </div>
-                            <button
-                              type="button"
-                              onClick={(e) => handleDeleteSavedText(saved.id, e)}
-                              className="text-muted hover:text-danger-fg absolute top-2.5 right-2.5 flex size-6 items-center justify-center rounded-lg hover:bg-danger/10 transition-colors"
-                              title="Delete saved excerpt"
-                            >
-                              <TrashIcon size={14} />
-                            </button>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
+
+                      {savedTexts.length > 0 && (
+                        <input
+                          type="search"
+                          value={savedSearchQuery}
+                          onChange={(e) => setSavedSearchQuery(e.target.value)}
+                          placeholder="Search saved..."
+                          className="border-border bg-background text-foreground placeholder:text-muted/60 focus:border-primary rounded-xl border px-2.5 py-1 text-xs font-bold focus:outline-none sm:w-44"
+                        />
+                      )}
                     </div>
-                  )
+
+                    {savedTexts.length === 0 ? (
+                      <div className="border-border/80 bg-background/50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center">
+                        <BookmarkIcon size={24} className="text-muted mb-2" />
+                        <p className="text-foreground text-sm font-bold">
+                          No saved excerpts yet
+                        </p>
+                        <p className="text-muted text-xs max-w-sm mt-1">
+                          Paste your interview stories, prayers, or notes below, pick a category, and click &ldquo;Save to Library&rdquo;.
+                        </p>
+                      </div>
+                    ) : filteredSavedTexts.length === 0 ? (
+                      <div className="border-border/80 bg-background/50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center">
+                        <p className="text-foreground text-xs font-bold">
+                          No saved excerpts match this filter
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSavedCategoryFilter("all");
+                            setSavedSearchQuery("");
+                          }}
+                          className="text-primary mt-1 text-xs font-bold underline underline-offset-2"
+                        >
+                          Reset filters
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 max-h-60 overflow-y-auto pr-1">
+                        {filteredSavedTexts.map((saved) => {
+                          const isSelected = editingSavedId === saved.id;
+                          const catLabel = getCategoryLabel(
+                            saved.category,
+                            allCategories,
+                          );
+                          return (
+                            <div
+                              key={saved.id}
+                              onClick={() => handleSelectSavedText(saved)}
+                              className={`group relative flex flex-col justify-between gap-2 rounded-2xl border-2 p-3 text-left transition-all cursor-pointer ${
+                                isSelected
+                                  ? "border-primary bg-primary/10 shadow-sm"
+                                  : "border-border/80 bg-background/60 hover:border-primary/60 hover:bg-card"
+                              }`}
+                            >
+                              <div className="flex flex-col gap-1 pr-12">
+                                <span className="text-foreground text-xs font-black line-clamp-1">
+                                  {saved.title}
+                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="border-border/80 bg-card text-muted inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold">
+                                    <TagIcon size={9} />
+                                    {catLabel}
+                                  </span>
+                                  <span className="text-muted text-[10px] font-bold">
+                                    {saved.wordCount}w
+                                  </span>
+                                  {(saved.practiceCount ?? 0) > 0 && (
+                                    <span className="text-primary text-[10px] font-bold">
+                                      • {saved.practiceCount}x
+                                      {saved.bestWpm ? ` (${saved.bestWpm} WPM)` : ""}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSelectSavedText(saved);
+                                    titleInputRef.current?.focus();
+                                    titleInputRef.current?.scrollIntoView({
+                                      behavior: "smooth",
+                                      block: "center",
+                                    });
+                                  }}
+                                  className="text-muted hover:text-primary flex size-6 items-center justify-center rounded-lg hover:bg-primary/10 transition-colors"
+                                  title="Edit saved excerpt"
+                                >
+                                  <PencilIcon size={13} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => handleDeleteSavedText(saved.id, e)}
+                                  className="text-muted hover:text-danger-fg flex size-6 items-center justify-center rounded-lg hover:bg-danger/10 transition-colors"
+                                  title="Delete saved excerpt"
+                                >
+                                  <TrashIcon size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 max-h-56 overflow-y-auto pr-1">
                     {filterCustomPresets(PRESET_CUSTOM_TEXTS, selectedCategory).map((preset) => {
@@ -618,11 +1062,24 @@ export function CustomTextEngine({
               </div>
 
               {/* Textarea Input & Title */}
-              <div className="flex flex-col gap-2 pt-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted text-xs font-black uppercase tracking-wider">
-                    Or Paste & Save Your Own Paragraph:
-                  </span>
+              <div className="flex flex-col gap-2.5 pt-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-muted text-xs font-black uppercase tracking-wider">
+                      {editingSavedId
+                        ? "Editing Saved Excerpt:"
+                        : "Or Paste & Save Your Own Paragraph:"}
+                    </span>
+                    {editingSavedId && (
+                      <button
+                        type="button"
+                        onClick={handleCancelEdit}
+                        className="text-muted hover:text-foreground text-xs font-bold underline underline-offset-2"
+                      >
+                        Cancel edit
+                      </button>
+                    )}
+                  </div>
                   {saveToast && (
                     <span className="text-success-fg flex items-center gap-1 text-xs font-bold animate-pulse">
                       <CheckIcon size={14} />
@@ -632,15 +1089,102 @@ export function CustomTextEngine({
                 </div>
 
                 <input
+                  ref={titleInputRef}
                   type="text"
                   value={inputTitle}
                   onChange={(e) => {
                     setInputTitle(e.target.value);
                     setActiveTitle(e.target.value || "Custom Paragraph");
                   }}
-                  placeholder="Give your excerpt a title (e.g. Steve Jobs Commencement, My Tech Notes)..."
+                  placeholder="Give your excerpt a title (e.g. STAR Leadership Story, Morning Prayer)..."
                   className="border-border bg-background text-foreground placeholder:text-muted/60 focus:border-primary focus:ring-primary/20 w-full rounded-xl border-2 px-3.5 py-2 text-xs font-bold focus:outline-none focus:ring-2 transition-all"
                 />
+
+                {/* Category Selector & Add Custom Category */}
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-muted mr-1 flex items-center gap-1 text-[11px] font-black uppercase tracking-wider">
+                      <TagIcon size={12} />
+                      Category:
+                    </span>
+                    {allCategories.map((cat) => {
+                      const isActive = inputCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setInputCategory(cat.id)}
+                          className={`rounded-full border px-2.5 py-0.5 text-xs font-bold transition-all ${
+                            isActive
+                              ? "border-primary bg-primary/15 text-primary shadow-xs"
+                              : "border-border/80 bg-background/60 text-muted hover:border-primary/50 hover:text-foreground"
+                          }`}
+                        >
+                          {cat.label}
+                        </button>
+                      );
+                    })}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddCategory((prev) => !prev);
+                        setCategoryError(null);
+                      }}
+                      className="border-border/80 bg-card hover:border-primary/60 text-foreground flex items-center gap-1 rounded-full border border-dashed px-2.5 py-0.5 text-xs font-bold transition-all"
+                    >
+                      <PlusIcon size={12} />
+                      <span>New Category</span>
+                    </button>
+                  </div>
+
+                  {showAddCategory && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          value={newCategoryName}
+                          onChange={(e) => {
+                            setNewCategoryName(e.target.value);
+                            setCategoryError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleAddCategory();
+                            }
+                          }}
+                          placeholder="Category name (e.g. Affirmations, Tech Pitch)..."
+                          maxLength={32}
+                          className="border-border bg-background text-foreground placeholder:text-muted/60 focus:border-primary flex-1 rounded-xl border-2 px-3 py-1.5 text-xs font-bold focus:outline-none sm:max-w-xs"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleAddCategory}
+                        >
+                          Add
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setShowAddCategory(false);
+                            setNewCategoryName("");
+                            setCategoryError(null);
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                      {categoryError && (
+                        <span className="text-danger-fg text-xs font-bold">
+                          {categoryError}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <label htmlFor="custom-text-input" className="sr-only">
                   Paste English text here
@@ -659,7 +1203,10 @@ export function CustomTextEngine({
                       const end = target.selectionEnd;
                       const current = target.value;
                       const nextVal = current.substring(0, start) + cleaned + current.substring(end);
-                      setSelectedPresetId(null);
+                      if (!editingSavedId) {
+                        setSelectedPresetId(null);
+                        setAdhocRepeatCount(0);
+                      }
                       if (!inputTitle) {
                         setActiveTitle("Custom Paragraph");
                       }
@@ -670,14 +1217,17 @@ export function CustomTextEngine({
                     }
                   }}
                   onChange={(e) => {
-                    setSelectedPresetId(null);
+                    if (!editingSavedId) {
+                      setSelectedPresetId(null);
+                      setAdhocRepeatCount(0);
+                    }
                     if (!inputTitle) {
                       setActiveTitle("Custom Paragraph");
                     }
                     const val = e.target.value.replace(/[\u2022\u25E6\u2023\u2043\u2219\u25CF]/g, "-");
                     setInputText(val);
                   }}
-                  placeholder="Paste your English paragraph, article excerpt, or speech here..."
+                  placeholder="Paste your English paragraph, interview story, prayer, or notes here..."
                   className="border-border focus:border-primary/80 focus:ring-primary/20 w-full rounded-2xl border-2 bg-background p-4 font-mono text-sm leading-relaxed text-foreground placeholder:text-muted/60 focus:outline-none focus:ring-4 transition-all"
                 />
 
@@ -695,7 +1245,25 @@ export function CustomTextEngine({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 cursor-pointer select-none text-muted hover:text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={paragraphLoopMode}
+                        onChange={(e) => setParagraphLoopMode(e.target.checked)}
+                        className="accent-primary size-4 rounded"
+                      />
+                      <span className="flex items-center gap-1">
+                        <RepeatIcon size={13} className={paragraphLoopMode ? "text-primary" : ""} />
+                        <span>
+                          Paragraph Loop Mode
+                          {detectedParagraphs.length > 0
+                            ? ` (${detectedParagraphs.length} ${detectedParagraphs.length === 1 ? "paragraph" : "paragraphs"})`
+                            : ""}
+                        </span>
+                      </span>
+                    </label>
+
                     <label className="flex items-center gap-2 cursor-pointer select-none text-muted hover:text-foreground">
                       <input
                         type="checkbox"
@@ -729,31 +1297,55 @@ export function CustomTextEngine({
                       type="button"
                       variant="ghost"
                       size="md"
-                      onClick={() => {
-                        setInputText("");
-                        setInputTitle("");
-                        setSelectedPresetId(null);
-                        setActiveTitle("Custom Paragraph");
-                      }}
+                      onClick={handleCancelEdit}
                     >
                       Clear Text
                     </Button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
-                    disabled={!hasEnoughWords}
-                    onClick={handleSaveToLibrary}
-                    title="Save this paragraph to My Saved Excerpts"
-                    className="flex items-center gap-1.5"
-                  >
-                    <BookmarkIcon size={15} />
-                    <span>Save to Library</span>
-                  </Button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {editingSavedId ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="md"
+                        disabled={!hasEnoughWords}
+                        onClick={() => handleSaveToLibrary(false)}
+                        title="Update this saved excerpt"
+                        className="flex items-center gap-1.5"
+                      >
+                        <CheckIcon size={15} />
+                        <span>Save Changes</span>
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="md"
+                        disabled={!hasEnoughWords}
+                        onClick={() => handleSaveToLibrary(true)}
+                        title="Save as a separate new excerpt"
+                        className="flex items-center gap-1.5"
+                      >
+                        <BookmarkIcon size={15} />
+                        <span>Save as New</span>
+                      </Button>
+                    </>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      disabled={!hasEnoughWords}
+                      onClick={() => handleSaveToLibrary(false)}
+                      title="Save this paragraph to My Saved Excerpts"
+                      className="flex items-center gap-1.5"
+                    >
+                      <BookmarkIcon size={15} />
+                      <span>Save to Library</span>
+                    </Button>
+                  )}
 
                   <Button
                     type="button"
@@ -773,6 +1365,68 @@ export function CustomTextEngine({
         {/* STEP 2: ACTIVE TYPING ARENA */}
         {step === "typing" && (
           <div className="flex w-full flex-col gap-6">
+            {/* Paragraph Loop Mode Banner & Repetition Counter */}
+            {paragraphLoopMode && loopParagraphs.length > 0 && (
+              <div className="border-primary/40 bg-primary/5 flex flex-wrap items-center justify-between gap-3 rounded-3xl border-2 px-5 py-3.5 shadow-sm">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="bg-primary/15 text-primary flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-black">
+                    <RepeatIcon size={13} />
+                    <span>
+                      Paragraph {currentParagraphIndex + 1} of {loopParagraphs.length}
+                    </span>
+                  </span>
+
+                  <span className="border-border/80 bg-card text-foreground rounded-full border px-3 py-1 text-xs font-black">
+                    Excerpt Repeated: {globalRepeatCount}x
+                  </span>
+
+                  {loopReps.length > 0 && (
+                    <span className="text-muted text-xs font-bold">
+                      Session Loop Reps: {loopReps.length}
+                    </span>
+                  )}
+
+                  {lastRepFeedback && (
+                    <span className="text-success-fg bg-success/10 rounded-full px-2.5 py-0.5 text-xs font-bold">
+                      Rep #{lastRepFeedback.repNumber} done! {lastRepFeedback.netWpm} WPM • {lastRepFeedback.accuracy}%
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {loopParagraphs.length > 1 && (
+                    <>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={currentParagraphIndex === 0}
+                        onClick={() => handleSwitchParagraph(currentParagraphIndex - 1)}
+                      >
+                        ← Prev
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={currentParagraphIndex >= loopParagraphs.length - 1}
+                        onClick={() => handleSwitchParagraph(currentParagraphIndex + 1)}
+                      >
+                        Next Paragraph →
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleFinishLoopSession}
+                  >
+                    {loopReps.length > 0 ? "Finish Session" : "Exit Loop"}
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {/* Live Metrics Header Card */}
             <div className="border-border bg-card flex flex-wrap items-center justify-between gap-4 rounded-3xl border-2 px-6 py-4 shadow-sm">
               <div className="flex items-center gap-6">
@@ -810,6 +1464,17 @@ export function CustomTextEngine({
                         100,
                     )}
                     %
+                  </span>
+                </div>
+
+                <div className="border-border h-8 w-[1px] border-r" />
+
+                <div className="flex flex-col">
+                  <span className="text-muted text-[10px] font-black uppercase tracking-wider">
+                    Repeated
+                  </span>
+                  <span className="text-primary text-2xl font-black">
+                    {globalRepeatCount}x
                   </span>
                 </div>
               </div>
@@ -885,15 +1550,53 @@ export function CustomTextEngine({
           <div className="flex w-full flex-col gap-6">
             <Card className="flex flex-col items-center gap-6 p-6 text-center sm:p-10">
               <div className="flex flex-col items-center gap-2">
-                <span className="border-primary/40 bg-primary/10 text-primary rounded-full border px-3 py-0.5 text-xs font-black uppercase tracking-wider">
-                  Transcription Complete
-                </span>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <span className="border-primary/40 bg-primary/10 text-primary rounded-full border px-3 py-0.5 text-xs font-black uppercase tracking-wider">
+                    Transcription Complete
+                  </span>
+                  <span className="border-border/80 bg-background/80 text-foreground rounded-full border px-3 py-0.5 text-xs font-black">
+                    Total Repeats: {globalRepeatCount}x
+                  </span>
+                </div>
                 <h2 className="text-foreground text-2xl font-black sm:text-3xl">
                   Splendid Typing Session!
                 </h2>
                 <p className="text-muted text-sm max-w-md">
-                  You successfully transcribed <strong className="text-foreground">{textStats.wordCount} words</strong> with high precision and speed.
+                  {paragraphLoopMode && loopReps.length > 0 ? (
+                    <>
+                      You completed{" "}
+                      <strong className="text-foreground">
+                        {loopReps.length} {loopReps.length === 1 ? "repetition" : "repetitions"}
+                      </strong>{" "}
+                      across{" "}
+                      <strong className="text-foreground">
+                        {loopParagraphs.length} {loopParagraphs.length === 1 ? "paragraph" : "paragraphs"}
+                      </strong>{" "}
+                      ({aggregateLoopSession(loopReps).totalWords} total words).
+                    </>
+                  ) : (
+                    <>
+                      You successfully transcribed{" "}
+                      <strong className="text-foreground">{textStats.wordCount} words</strong>{" "}
+                      with high precision and speed.
+                    </>
+                  )}
                 </p>
+                {paragraphLoopMode && loopParagraphs.length > 1 && loopReps.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
+                    {loopParagraphs.map((_, idx) => {
+                      const count = loopReps.filter((r) => r.paragraphIndex === idx).length;
+                      return (
+                        <span
+                          key={idx}
+                          className="border-border/80 bg-background/80 text-muted rounded-full border px-2.5 py-0.5 text-[11px] font-bold"
+                        >
+                          P{idx + 1}: {count}x
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {/* Stats Highlights Grid */}
@@ -942,7 +1645,13 @@ export function CustomTextEngine({
                 </span>
                 <div className="flex flex-col gap-1.5 text-xs font-bold text-muted">
                   <div className="flex justify-between">
-                    <span>Base XP ({textStats.wordCount} words):</span>
+                    <span>
+                      Base XP (
+                      {paragraphLoopMode && loopReps.length > 0
+                        ? aggregateLoopSession(loopReps).totalWords
+                        : textStats.wordCount}{" "}
+                      words):
+                    </span>
                     <span className="text-foreground">+{scoreResult.basePoints} XP</span>
                   </div>
                   {scoreResult.accuracyBonus > 0 && (
@@ -996,11 +1705,8 @@ export function CustomTextEngine({
                   type="button"
                   size="lg"
                   onClick={() => {
+                    handleCancelEdit();
                     setStep("setup");
-                    setInputText("");
-                    setInputTitle("");
-                    setSelectedPresetId(null);
-                    setActiveTitle("Custom Paragraph");
                   }}
                   className="flex-1 sm:flex-initial"
                 >

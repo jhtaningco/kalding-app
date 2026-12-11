@@ -172,7 +172,7 @@ describe("validateCustomText and createSavedCustomText", () => {
     expect(saved.title).toContain("Excerpt: The quick brown fox...");
     expect(saved.wordCount).toBe(9);
     expect(saved.createdAt).toBeGreaterThan(0);
-    expect(saved.category).toBe("custom");
+    expect(saved.category).toBe("other");
   });
 
   it("creates a SavedCustomText with explicit title and source", async () => {
@@ -185,5 +185,113 @@ describe("validateCustomText and createSavedCustomText", () => {
     expect(saved.title).toBe("My Speech");
     expect(saved.source).toBe("Personal Notes");
     expect(saved.category).toBe("speech");
+  });
+
+  it("includes prayers and interview presets", async () => {
+    const { filterCustomPresets } = await import("./customTyping");
+    expect(filterCustomPresets(PRESET_CUSTOM_TEXTS, "prayers").length).toBeGreaterThan(0);
+    expect(filterCustomPresets(PRESET_CUSTOM_TEXTS, "interview").length).toBeGreaterThan(0);
+  });
+
+  it("updates an existing SavedCustomText in place", async () => {
+    const { createSavedCustomText, updateSavedCustomText } = await import("./customTyping");
+    const original = createSavedCustomText("Draft Story", "First version of my interview story.", {
+      category: "interview",
+    });
+    const updated = updateSavedCustomText(original, {
+      title: "Polished STAR Story",
+      text: "Updated version of my behavioral interview story with clear results.",
+      category: "prayers",
+    });
+    expect(updated.id).toBe(original.id);
+    expect(updated.title).toBe("Polished STAR Story");
+    expect(updated.category).toBe("prayers");
+    expect(updated.wordCount).toBe(10);
+    expect(updated.updatedAt).toBeGreaterThan(0);
+  });
+
+  it("creates custom categories and rejects duplicates or overly long names", async () => {
+    const { PRESET_CATEGORIES, createCustomCategory } = await import("./customTyping");
+    const dup = createCustomCategory("interview", PRESET_CATEGORIES);
+    expect(dup.error).toBeTruthy();
+
+    const tooLong = createCustomCategory("a".repeat(40), PRESET_CATEGORIES);
+    expect(tooLong.error).toBeTruthy();
+
+    const created = createCustomCategory("Daily Affirmations", PRESET_CATEGORIES);
+    expect(created.error).toBeUndefined();
+    expect(created.category?.label).toBe("Daily Affirmations");
+    expect(created.category?.isPreset).toBe(false);
+    expect(created.category?.id).toBe("cat-daily-affirmations");
+  });
+
+  it("filters saved texts by category and search query, and tracks practice stats", async () => {
+    const {
+      createSavedCustomText,
+      filterSavedTexts,
+      recordSavedTextPractice,
+      normalizeSavedCategory,
+    } = await import("./customTyping");
+
+    const story = createSavedCustomText("Leadership Story", "I led a cross functional team.", {
+      category: "interview",
+    });
+    const prayer = createSavedCustomText("Morning Prayer", "Thank you for a brand new day.", {
+      category: "prayers",
+    });
+    const legacy = { ...createSavedCustomText("Old Note", "Some legacy note here."), category: "custom" };
+
+    expect(normalizeSavedCategory(legacy.category)).toBe("other");
+    expect(filterSavedTexts([story, prayer, legacy], "interview")).toHaveLength(1);
+    expect(filterSavedTexts([story, prayer, legacy], "other")).toHaveLength(1);
+    expect(filterSavedTexts([story, prayer, legacy], "all", "morning")).toHaveLength(1);
+
+    const practiced = recordSavedTextPractice(story, 64);
+    expect(practiced.practiceCount).toBe(1);
+    expect(practiced.bestWpm).toBe(64);
+    const practicedAgain = recordSavedTextPractice(practiced, 58);
+    expect(practicedAgain.practiceCount).toBe(2);
+    expect(practicedAgain.bestWpm).toBe(64);
+  });
+
+  it("splits text into non-empty paragraphs for Paragraph Loop Mode", async () => {
+    const { splitIntoParagraphs } = await import("./customTyping");
+    expect(splitIntoParagraphs("")).toEqual([]);
+    expect(
+      splitIntoParagraphs("First paragraph.\n\n  Second paragraph.  \r\nThird."),
+    ).toEqual(["First paragraph.", "Second paragraph.", "Third."]);
+  });
+
+  it("aggregates loop session repetition metrics", async () => {
+    const { aggregateLoopSession } = await import("./customTyping");
+    expect(aggregateLoopSession([]).totalReps).toBe(0);
+
+    const totals = aggregateLoopSession([
+      {
+        paragraphIndex: 0,
+        wordCount: 20,
+        netWpm: 50,
+        accuracy: 96,
+        timeMs: 24000,
+        errors: 2,
+        typedText: "a".repeat(100),
+      },
+      {
+        paragraphIndex: 0,
+        wordCount: 20,
+        netWpm: 60,
+        accuracy: 100,
+        timeMs: 20000,
+        errors: 0,
+        typedText: "a".repeat(100),
+      },
+    ]);
+
+    expect(totals.totalReps).toBe(2);
+    expect(totals.totalWords).toBe(40);
+    expect(totals.averageNetWpm).toBe(55);
+    expect(totals.averageAccuracy).toBe(98);
+    expect(totals.totalTimeMs).toBe(44000);
+    expect(totals.totalErrors).toBe(2);
   });
 });

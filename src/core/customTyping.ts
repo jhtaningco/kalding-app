@@ -1,10 +1,35 @@
 import { getStreakMultiplier } from "./scoring";
 
+export interface CustomCategory {
+  id: string;
+  label: string;
+  isPreset: boolean;
+}
+
+export const PRESET_CATEGORIES: CustomCategory[] = [
+  { id: "interview", label: "Interview", isPreset: true },
+  { id: "prayers", label: "Prayers", isPreset: true },
+  { id: "speech", label: "Speeches", isPreset: true },
+  { id: "literature", label: "Literature", isPreset: true },
+  { id: "philosophy", label: "Philosophy", isPreset: true },
+  { id: "lore", label: "Kalding Lore", isPreset: true },
+  { id: "other", label: "Other", isPreset: true },
+];
+
+export type PresetCategoryId =
+  | "interview"
+  | "prayers"
+  | "speech"
+  | "literature"
+  | "philosophy"
+  | "lore"
+  | "other";
+
 export interface CustomTextPreset {
   id: string;
   title: string;
   source: string;
-  category: "literature" | "speech" | "philosophy" | "lore";
+  category: PresetCategoryId;
   text: string;
 }
 
@@ -79,6 +104,34 @@ export const PRESET_CUSTOM_TEXTS: CustomTextPreset[] = [
     category: "lore",
     text: "Kalding tapped the spacebar with one nimble hoof. The crisp, tactile click resonated across the mountain sanctuary like a wooden temple bell.\n\nWith every polished paragraph completed, a golden spark erupted from the keyboard, illuminating new vocabulary words in the starry night sky.",
   },
+  {
+    id: "serenity-prayer",
+    title: "The Serenity Prayer",
+    source: "Reinhold Niebuhr",
+    category: "prayers",
+    text: "God, grant me the serenity to accept the things I cannot change, courage to change the things I can, and wisdom to know the difference.\n\nLiving one day at a time, enjoying one moment at a time, accepting hardships as the pathway to peace.",
+  },
+  {
+    id: "st-francis-prayer",
+    title: "Prayer of St. Francis",
+    source: "Traditional Prayer",
+    category: "prayers",
+    text: "Lord, make me an instrument of your peace: where there is hatred, let me sow love; where there is injury, pardon; where there is doubt, faith; where there is despair, hope; where there is darkness, light; where there is sadness, joy.",
+  },
+  {
+    id: "interview-intro",
+    title: "Tell Me About Yourself",
+    source: "Interview Prep Template",
+    category: "interview",
+    text: "I am a software engineer with experience building reliable web applications and collaborating closely with product and design teams.\n\nIn my most recent role, I focused on improving performance and shipping user-facing features from concept to production, and I am excited to bring that same ownership here.",
+  },
+  {
+    id: "interview-star",
+    title: "STAR Story: Tough Bug",
+    source: "Behavioral Interview Template",
+    category: "interview",
+    text: "In a previous project, our team faced a sudden drop in API reliability right before a major release. I took ownership of investigating the logs, isolated a race condition in our caching layer, and shipped a targeted fix with automated tests.\n\nAs a result, error rates dropped to zero and the launch went out on schedule.",
+  },
 ];
 
 export interface SavedCustomText {
@@ -86,9 +139,13 @@ export interface SavedCustomText {
   title: string;
   text: string;
   source?: string;
-  category?: "custom" | "literature" | "speech" | "philosophy" | "lore";
+  category?: string;
   createdAt: number;
+  updatedAt?: number;
   wordCount: number;
+  practiceCount?: number;
+  bestWpm?: number;
+  lastPracticedAt?: number;
 }
 
 /**
@@ -117,12 +174,73 @@ export function validateCustomText(
 }
 
 /**
+ * Normalizes legacy or empty category IDs to "other".
+ */
+export function normalizeSavedCategory(category?: string): string {
+  if (!category || category === "custom") {
+    return "other";
+  }
+  return category;
+}
+
+/**
+ * Resolves a category's display label from the available category list.
+ */
+export function getCategoryLabel(
+  categoryId: string | undefined,
+  categories: CustomCategory[],
+): string {
+  const normalized = normalizeSavedCategory(categoryId);
+  const found = categories.find((c) => c.id === normalized);
+  return found ? found.label : "Other";
+}
+
+/**
+ * Creates a new user-defined category with duplicate and length validation.
+ */
+export function createCustomCategory(
+  label: string,
+  existingCategories: CustomCategory[],
+): { category?: CustomCategory; error?: string } {
+  const trimmed = label.trim();
+  if (!trimmed) {
+    return { error: "Category name cannot be empty." };
+  }
+  if (trimmed.length > 32) {
+    return { error: "Category name must be 32 characters or fewer." };
+  }
+  const duplicate = existingCategories.some(
+    (c) => c.label.toLowerCase() === trimmed.toLowerCase(),
+  );
+  if (duplicate) {
+    return { error: "A category with this name already exists." };
+  }
+
+  const baseSlug = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  let id = `cat-${baseSlug || "custom"}`;
+  if (existingCategories.some((c) => c.id === id)) {
+    id = `${id}-${Math.random().toString(36).substring(2, 6)}`;
+  }
+
+  return {
+    category: {
+      id,
+      label: trimmed,
+      isPreset: false,
+    },
+  };
+}
+
+/**
  * Creates a normalized SavedCustomText entity for storage.
  */
 export function createSavedCustomText(
   title: string,
   text: string,
-  options?: { source?: string; category?: SavedCustomText["category"] },
+  options?: { source?: string; category?: string },
 ): SavedCustomText {
   const cleanedText = normalizeCustomText(text);
   const stats = getCustomTextStats(cleanedText);
@@ -139,10 +257,85 @@ export function createSavedCustomText(
     title: cleanTitle,
     text: cleanedText,
     source: options?.source?.trim() || "User Saved",
-    category: options?.category || "custom",
+    category: normalizeSavedCategory(options?.category),
     createdAt: Date.now(),
     wordCount: stats.wordCount,
+    practiceCount: 0,
   };
+}
+
+/**
+ * Updates an existing SavedCustomText entry in place.
+ */
+export function updateSavedCustomText(
+  existing: SavedCustomText,
+  updates: { title?: string; text?: string; category?: string; source?: string },
+): SavedCustomText {
+  const nextText =
+    updates.text !== undefined ? normalizeCustomText(updates.text) : existing.text;
+  const stats = getCustomTextStats(nextText);
+
+  let nextTitle =
+    updates.title !== undefined ? updates.title.trim() : existing.title;
+  if (!nextTitle) {
+    const firstWords = nextText.split(/\s+/).slice(0, 4).join(" ");
+    nextTitle = firstWords ? `Excerpt: ${firstWords}...` : "Saved Excerpt";
+  }
+
+  return {
+    ...existing,
+    title: nextTitle,
+    text: nextText,
+    source:
+      updates.source !== undefined
+        ? updates.source.trim() || "User Saved"
+        : existing.source,
+    category:
+      updates.category !== undefined
+        ? normalizeSavedCategory(updates.category)
+        : normalizeSavedCategory(existing.category),
+    updatedAt: Date.now(),
+    wordCount: stats.wordCount,
+  };
+}
+
+/**
+ * Records a completed typing run on a saved excerpt for memorization tracking.
+ */
+export function recordSavedTextPractice(
+  existing: SavedCustomText,
+  netWpm: number,
+): SavedCustomText {
+  return {
+    ...existing,
+    practiceCount: (existing.practiceCount ?? 0) + 1,
+    bestWpm: Math.max(existing.bestWpm ?? 0, Math.round(netWpm)),
+    lastPracticedAt: Date.now(),
+  };
+}
+
+/**
+ * Filters saved custom texts by category ID and optional search query.
+ */
+export function filterSavedTexts(
+  texts: SavedCustomText[],
+  category: string,
+  searchQuery = "",
+): SavedCustomText[] {
+  const query = searchQuery.trim().toLowerCase();
+  return texts.filter((item) => {
+    const matchesCategory =
+      !category ||
+      category === "all" ||
+      normalizeSavedCategory(item.category) === category;
+    if (!matchesCategory) return false;
+    if (!query) return true;
+    return (
+      item.title.toLowerCase().includes(query) ||
+      item.text.toLowerCase().includes(query) ||
+      (item.source?.toLowerCase().includes(query) ?? false)
+    );
+  });
 }
 
 /**
@@ -247,6 +440,77 @@ export function normalizeCustomText(
     }
     return text.trim();
   }
+}
+
+/**
+ * Splits normalized custom text into non-empty paragraphs for Paragraph Loop Mode.
+ */
+export function splitIntoParagraphs(text: string): string[] {
+  if (!text) return [];
+  return text
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split(/\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+}
+
+export interface LoopRepRecord {
+  paragraphIndex: number;
+  wordCount: number;
+  netWpm: number;
+  accuracy: number;
+  timeMs: number;
+  errors: number;
+  typedText: string;
+}
+
+export interface LoopSessionTotals {
+  totalReps: number;
+  totalWords: number;
+  averageNetWpm: number;
+  averageAccuracy: number;
+  totalTimeMs: number;
+  totalErrors: number;
+}
+
+/**
+ * Aggregates completed repetitions across paragraphs into overall session metrics.
+ */
+export function aggregateLoopSession(reps: LoopRepRecord[]): LoopSessionTotals {
+  if (reps.length === 0) {
+    return {
+      totalReps: 0,
+      totalWords: 0,
+      averageNetWpm: 0,
+      averageAccuracy: 0,
+      totalTimeMs: 0,
+      totalErrors: 0,
+    };
+  }
+
+  let totalWords = 0;
+  let totalTimeMs = 0;
+  let totalErrors = 0;
+  let sumWpm = 0;
+  let sumAccuracy = 0;
+
+  for (const rep of reps) {
+    totalWords += rep.wordCount;
+    totalTimeMs += rep.timeMs;
+    totalErrors += rep.errors;
+    sumWpm += rep.netWpm;
+    sumAccuracy += rep.accuracy;
+  }
+
+  return {
+    totalReps: reps.length,
+    totalWords,
+    averageNetWpm: Math.round(sumWpm / reps.length),
+    averageAccuracy: Math.round(sumAccuracy / reps.length),
+    totalTimeMs,
+    totalErrors,
+  };
 }
 
 export interface CustomTextStats {
