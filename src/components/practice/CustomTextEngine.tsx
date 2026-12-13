@@ -14,7 +14,6 @@ import {
   calculateCustomTextScore,
   createSavedCustomText,
   updateSavedCustomText,
-  recordSavedTextPractice,
   createCustomCategory,
   normalizeSavedCategory,
   getCategoryLabel,
@@ -61,15 +60,6 @@ export interface CustomTextEngineProps {
 }
 
 type ModeStep = "setup" | "typing" | "summary";
-type CategoryFilter =
-  | "all"
-  | "interview"
-  | "prayers"
-  | "speech"
-  | "literature"
-  | "philosophy"
-  | "lore"
-  | "saved";
 
 export function CustomTextEngine({
   initialPoints = 0,
@@ -86,8 +76,7 @@ export function CustomTextEngine({
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [editingSavedId, setEditingSavedId] = useState<string | null>(null);
   const [autoClean, setAutoClean] = useState(true);
-  const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>("all");
-  const [savedCategoryFilter, setSavedCategoryFilter] = useState<string>("all");
+  const [selectedCategory, setSelectedCategory] = useState<string>("saved");
   const [savedSearchQuery, setSavedSearchQuery] = useState("");
   const [showAddCategory, setShowAddCategory] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState("");
@@ -182,11 +171,18 @@ export function CustomTextEngine({
       ? normalizeCustomText(inputText)
       : inputText.replace(/[\u2022\u25E6\u2023\u2043\u2219\u25CF]/g, "-").trim(),
   );
-  const filteredSavedTexts = filterSavedTexts(
-    savedTexts,
-    savedCategoryFilter,
-    savedSearchQuery,
-  );
+  const savedFilterCategory =
+    selectedCategory === "saved" ? "all" : selectedCategory;
+  const filteredSavedTexts =
+    selectedCategory === "curated"
+      ? []
+      : filterSavedTexts(savedTexts, savedFilterCategory, savedSearchQuery);
+  const matchingCuratedPresets =
+    selectedCategory === "saved"
+      ? []
+      : selectedCategory === "curated"
+        ? PRESET_CUSTOM_TEXTS
+        : filterCustomPresets(PRESET_CUSTOM_TEXTS, selectedCategory);
 
   // Handle Preset Selection
   const handleSelectPreset = (preset: CustomTextPreset) => {
@@ -284,9 +280,6 @@ export function CustomTextEngine({
     const updated = [...customCategories, result.category];
     persistCustomCategories(updated);
     setInputCategory(result.category.id);
-    if (selectedCategory === "saved") {
-      setSavedCategoryFilter(result.category.id);
-    }
     setNewCategoryName("");
     setCategoryError(null);
     setShowAddCategory(false);
@@ -313,7 +306,7 @@ export function CustomTextEngine({
     }
 
     if (inputCategory === catId) setInputCategory("other");
-    if (savedCategoryFilter === catId) setSavedCategoryFilter("all");
+    if (selectedCategory === catId) setSelectedCategory("saved");
   };
 
   // Start Typing
@@ -352,28 +345,9 @@ export function CustomTextEngine({
   };
 
   // Increment session-only global repeat counter (resets on page refresh)
-  const recordGlobalExcerptRepeat = useCallback(
-    (netWpm: number) => {
-      setGlobalRepeatCount((prev) => prev + 1);
-
-      if (editingSavedId) {
-        setSavedTexts((prev) => {
-          const updated = prev.map((item) =>
-            item.id === editingSavedId
-              ? recordSavedTextPractice(item, netWpm)
-              : item,
-          );
-          try {
-            localStorage.setItem(STORAGE_KEY_SAVED_TEXTS, JSON.stringify(updated));
-          } catch (e) {
-            console.error("Failed to update practice stats:", e);
-          }
-          return updated;
-        });
-      }
-    },
-    [editingSavedId],
-  );
+  const recordGlobalExcerptRepeat = useCallback(() => {
+    setGlobalRepeatCount((prev) => prev + 1);
+  }, []);
 
   // Finalize session, calculate XP, and persist stats
   const finalizeSession = useCallback(
@@ -407,9 +381,9 @@ export function CustomTextEngine({
       playLevelUpSound();
       setStep("summary");
 
-      // Record global repeat count & best WPM (unless already persisted during loop mode)
+      // Record global repeat count (session-only; resets on refresh)
       if (!params.skipRepeatIncrement) {
-        recordGlobalExcerptRepeat(params.netWpm);
+        recordGlobalExcerptRepeat();
       }
 
       // Save to database & update gamification if user is logged in
@@ -539,7 +513,7 @@ export function CustomTextEngine({
           loopParagraphs.length <= 1 ||
           currentParagraphIndex >= loopParagraphs.length - 1
         ) {
-          recordGlobalExcerptRepeat(metrics.netWpm);
+          recordGlobalExcerptRepeat();
           loopGlobalCountedRef.current = true;
         }
 
@@ -821,120 +795,100 @@ export function CustomTextEngine({
                 </p>
               </div>
 
-              {/* Category Filter & Preset Sample Pills */}
+              {/* Unified Category Filter & Library */}
               <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-2">
+                <div className="flex flex-col gap-2 border-b border-border/80 pb-2.5 sm:flex-row sm:items-center sm:justify-between">
                   <span className="text-muted text-xs font-black uppercase tracking-wider">
                     Browse Excerpts Library:
                   </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(
-                      [
-                        { id: "all", label: "All Curated" },
-                        { id: "interview", label: "Interview" },
-                        { id: "prayers", label: "Prayers" },
-                        { id: "speech", label: "Speeches" },
-                        { id: "literature", label: "Literature" },
-                        { id: "philosophy", label: "Philosophy" },
-                        { id: "lore", label: "Kalding Lore" },
-                        { id: "saved", label: `My Saved (${savedTexts.length})` },
-                      ] as const
-                    ).map((cat) => {
-                      const isActive = selectedCategory === cat.id;
-                      return (
-                        <button
-                          key={cat.id}
-                          type="button"
-                          onClick={() => setSelectedCategory(cat.id)}
-                          className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
-                            isActive
-                              ? "border-primary bg-primary/15 text-primary shadow-xs"
-                              : "border-border/80 bg-background/60 text-muted hover:border-primary/50 hover:text-foreground"
-                          }`}
-                        >
-                          {cat.id === "saved" && <BookmarkIcon size={12} />}
-                          <span>{cat.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {selectedCategory !== "curated" && savedTexts.length > 0 && (
+                    <input
+                      type="search"
+                      value={savedSearchQuery}
+                      onChange={(e) => setSavedSearchQuery(e.target.value)}
+                      placeholder="Search saved..."
+                      className="border-border bg-background text-foreground placeholder:text-muted/60 focus:border-primary rounded-xl border px-2.5 py-1 text-xs font-bold focus:outline-none sm:w-48"
+                    />
+                  )}
                 </div>
 
-                {/* Content: Either User Saved Texts or Curated Presets */}
-                {selectedCategory === "saved" ? (
-                  <div className="flex flex-col gap-3">
-                    {/* Sub-filter by category + search */}
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setSavedCategoryFilter("all")}
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-all ${
-                            savedCategoryFilter === "all"
-                              ? "border-primary bg-primary/15 text-primary"
-                              : "border-border/80 bg-background/60 text-muted hover:text-foreground"
-                          }`}
-                        >
-                          All ({savedTexts.length})
-                        </button>
-                        {allCategories.map((cat) => {
-                          const count = savedTexts.filter(
-                            (t) => normalizeSavedCategory(t.category) === cat.id,
-                          ).length;
-                          const isActive = savedCategoryFilter === cat.id;
-                          return (
-                            <div key={cat.id} className="inline-flex items-center">
-                              <button
-                                type="button"
-                                onClick={() => setSavedCategoryFilter(cat.id)}
-                                className={`flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-all ${
-                                  isActive
-                                    ? "border-primary bg-primary/15 text-primary"
-                                    : "border-border/80 bg-background/60 text-muted hover:text-foreground"
-                                }`}
-                              >
-                                <span>{cat.label}</span>
-                                {count > 0 && (
-                                  <span className="opacity-75">({count})</span>
-                                )}
-                                {!cat.isPreset && (
-                                  <span
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={(e) => handleDeleteCustomCategory(cat.id, e)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Enter" || e.key === " ") {
-                                        e.preventDefault();
-                                        handleDeleteCustomCategory(
-                                          cat.id,
-                                          e as unknown as React.MouseEvent,
-                                        );
-                                      }
-                                    }}
-                                    className="ml-0.5 rounded-full p-0.5 hover:bg-danger/20 hover:text-danger-fg"
-                                    title={`Delete "${cat.label}" category`}
-                                  >
-                                    <XIcon size={10} />
-                                  </span>
-                                )}
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
+                {/* Single unified top category bar (My Saved + all preset & custom categories + All Curated) */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategory("saved")}
+                    className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
+                      selectedCategory === "saved"
+                        ? "border-primary bg-primary/15 text-primary shadow-xs"
+                        : "border-border/80 bg-background/60 text-muted hover:border-primary/50 hover:text-foreground"
+                    }`}
+                  >
+                    <BookmarkIcon size={12} />
+                    <span>My Saved ({savedTexts.length})</span>
+                  </button>
 
-                      {savedTexts.length > 0 && (
-                        <input
-                          type="search"
-                          value={savedSearchQuery}
-                          onChange={(e) => setSavedSearchQuery(e.target.value)}
-                          placeholder="Search saved..."
-                          className="border-border bg-background text-foreground placeholder:text-muted/60 focus:border-primary rounded-xl border px-2.5 py-1 text-xs font-bold focus:outline-none sm:w-44"
-                        />
-                      )}
-                    </div>
+                  {allCategories.map((cat) => {
+                    const count = savedTexts.filter(
+                      (t) => normalizeSavedCategory(t.category) === cat.id,
+                    ).length;
+                    const isActive = selectedCategory === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
+                          isActive
+                            ? "border-primary bg-primary/15 text-primary shadow-xs"
+                            : "border-border/80 bg-background/60 text-muted hover:border-primary/50 hover:text-foreground"
+                        }`}
+                      >
+                        <span>{cat.label}</span>
+                        {count > 0 && (
+                          <span className="opacity-75">({count})</span>
+                        )}
+                        {!cat.isPreset && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => handleDeleteCustomCategory(cat.id, e)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleDeleteCustomCategory(
+                                  cat.id,
+                                  e as unknown as React.MouseEvent,
+                                );
+                              }
+                            }}
+                            className="ml-0.5 rounded-full p-0.5 hover:bg-danger/20 hover:text-danger-fg"
+                            title={`Delete "${cat.label}" category`}
+                          >
+                            <XIcon size={10} />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
 
-                    {savedTexts.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategory("curated")}
+                    className={`flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-bold transition-all ${
+                      selectedCategory === "curated"
+                        ? "border-primary bg-primary/15 text-primary shadow-xs"
+                        : "border-border/80 bg-background/60 text-muted hover:border-primary/50 hover:text-foreground"
+                    }`}
+                  >
+                    <span>All Curated</span>
+                  </button>
+                </div>
+
+                {/* Library Content */}
+                <div className="flex flex-col gap-3">
+                  {/* Saved Excerpts Grid */}
+                  {selectedCategory !== "curated" && (
+                    savedTexts.length === 0 && selectedCategory === "saved" ? (
                       <div className="border-border/80 bg-background/50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center">
                         <BookmarkIcon size={24} className="text-muted mb-2" />
                         <p className="text-foreground text-sm font-bold">
@@ -945,21 +899,24 @@ export function CustomTextEngine({
                         </p>
                       </div>
                     ) : filteredSavedTexts.length === 0 ? (
-                      <div className="border-border/80 bg-background/50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center">
-                        <p className="text-foreground text-xs font-bold">
-                          No saved excerpts match this filter
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSavedCategoryFilter("all");
-                            setSavedSearchQuery("");
-                          }}
-                          className="text-primary mt-1 text-xs font-bold underline underline-offset-2"
-                        >
-                          Reset filters
-                        </button>
-                      </div>
+                      matchingCuratedPresets.length === 0 && (
+                        <div className="border-border/80 bg-background/50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-5 text-center">
+                          <p className="text-foreground text-xs font-bold">
+                            {savedSearchQuery.trim()
+                              ? "No saved excerpts match this search"
+                              : "No saved excerpts in this category yet"}
+                          </p>
+                          {savedSearchQuery.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => setSavedSearchQuery("")}
+                              className="text-primary mt-1 text-xs font-bold underline underline-offset-2"
+                            >
+                              Clear search
+                            </button>
+                          )}
+                        </div>
+                      )
                     ) : (
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3 max-h-60 overflow-y-auto pr-1">
                         {filteredSavedTexts.map((saved) => {
@@ -990,12 +947,6 @@ export function CustomTextEngine({
                                   <span className="text-muted text-[10px] font-bold">
                                     {saved.wordCount}w
                                   </span>
-                                  {(saved.practiceCount ?? 0) > 0 && (
-                                    <span className="text-primary text-[10px] font-bold">
-                                      • {saved.practiceCount}x
-                                      {saved.bestWpm ? ` (${saved.bestWpm} WPM)` : ""}
-                                    </span>
-                                  )}
                                 </div>
                               </div>
                               <div className="absolute top-2.5 right-2.5 flex items-center gap-1">
@@ -1028,34 +979,44 @@ export function CustomTextEngine({
                           );
                         })}
                       </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 max-h-56 overflow-y-auto pr-1">
-                    {filterCustomPresets(PRESET_CUSTOM_TEXTS, selectedCategory).map((preset) => {
-                      const isSelected = selectedPresetId === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => handleSelectPreset(preset)}
-                          className={`flex flex-col gap-1 rounded-2xl border-2 p-3 text-left transition-all ${
-                            isSelected
-                              ? "border-primary bg-primary/10 shadow-sm"
-                              : "border-border/80 bg-background/60 hover:border-primary/60 hover:bg-card"
-                          }`}
-                        >
-                          <span className="text-foreground text-xs font-black line-clamp-1">
-                            {preset.title}
-                          </span>
-                          <span className="text-muted text-[10px] font-bold line-clamp-1">
-                            {preset.source}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                    )
+                  )}
+
+                  {/* Curated Presets Grid (when viewing All Curated or a category with curated samples) */}
+                  {matchingCuratedPresets.length > 0 && (
+                    <div className="flex flex-col gap-1.5">
+                      {selectedCategory !== "curated" && filteredSavedTexts.length > 0 && (
+                        <span className="text-muted text-[10px] font-black uppercase tracking-wider">
+                          Curated Samples
+                        </span>
+                      )}
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4 max-h-56 overflow-y-auto pr-1">
+                        {matchingCuratedPresets.map((preset) => {
+                          const isSelected = selectedPresetId === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleSelectPreset(preset)}
+                              className={`flex flex-col gap-1 rounded-2xl border-2 p-3 text-left transition-all ${
+                                isSelected
+                                  ? "border-primary bg-primary/10 shadow-sm"
+                                  : "border-border/80 bg-background/60 hover:border-primary/60 hover:bg-card"
+                              }`}
+                            >
+                              <span className="text-foreground text-xs font-black line-clamp-1">
+                                {preset.title}
+                              </span>
+                              <span className="text-muted text-[10px] font-bold line-clamp-1">
+                                {preset.source}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Textarea Input & Title */}
