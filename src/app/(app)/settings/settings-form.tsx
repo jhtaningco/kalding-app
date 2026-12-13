@@ -10,12 +10,16 @@ import {
   isBreathTimerEnabled as getBreathTimerEnabled,
   setBreathTimerEnabled as saveBreathTimerEnabled,
 } from "@/lib/breathTimer";
+import {
+  isRepeatCounterEnabled as getRepeatCounterEnabled,
+  setRepeatCounterEnabled as saveRepeatCounterEnabled,
+} from "@/lib/repeatCounter";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Chip } from "@/components/ui/Chip";
 import { Kalding, type KaldingMood } from "@/components/kalding/Kalding";
 import { SpeechBubble } from "@/components/kalding/SpeechBubble";
-import { CheckIcon, SunIcon, MoonIcon, SpeakerIcon, ClockIcon } from "@/components/ui/icons";
+import { CheckIcon, SunIcon, MoonIcon, SpeakerIcon, ClockIcon, RefreshIcon } from "@/components/ui/icons";
 
 interface SettingsFormProps {
   initialDisplayName: string;
@@ -49,6 +53,7 @@ export function SettingsForm({
   const [soundEnabled, setSoundEnabled] = useState(() => getSoundEnabled());
   const [voiceEnabled, setVoiceEnabled] = useState(() => getVoiceEnabled());
   const [breathTimerEnabled, setBreathTimerEnabled] = useState(() => getBreathTimerEnabled());
+  const [repeatCounterEnabled, setRepeatCounterEnabled] = useState(() => getRepeatCounterEnabled());
 
   const handleToggleSound = () => {
     const nextVal = !soundEnabled;
@@ -66,6 +71,12 @@ export function SettingsForm({
     const nextVal = !breathTimerEnabled;
     setBreathTimerEnabled(nextVal);
     saveBreathTimerEnabled(nextVal);
+  };
+
+  const handleToggleRepeatCounter = () => {
+    const nextVal = !repeatCounterEnabled;
+    setRepeatCounterEnabled(nextVal);
+    saveRepeatCounterEnabled(nextVal);
   };
 
   const [isSaving, setIsSaving] = useState(false);
@@ -285,6 +296,26 @@ export function SettingsForm({
             >
               <ClockIcon size={16} />
               {breathTimerEnabled ? "Shown" : "Hidden"}
+            </button>
+          </div>
+
+          {/* Show Repeat Counter Row */}
+          <div className="flex items-center justify-between border-t border-border/60 pt-3">
+            <div className="flex flex-col">
+              <span className="text-foreground text-sm font-bold">Show Repeat Counter</span>
+              <span className="text-muted text-xs">Display the session repeat count (Repeated: Nx) in Paste &amp; Type</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleRepeatCounter}
+              className={`flex items-center gap-2 rounded-xl border-2 px-3.5 py-2 text-xs font-black transition-colors ${
+                repeatCounterEnabled
+                  ? "border-success-border bg-success-bg text-success-fg"
+                  : "border-border bg-card text-muted"
+              }`}
+            >
+              <RefreshIcon size={16} />
+              {repeatCounterEnabled ? "Shown" : "Hidden"}
             </button>
           </div>
         </Card>

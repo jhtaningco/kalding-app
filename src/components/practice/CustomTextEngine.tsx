@@ -5,6 +5,10 @@ import { createClient } from "@/lib/supabase/client";
 import { recordCustomTextAttempt } from "@/lib/srs/recordAttempt";
 import { playWrongSound, playLevelUpSound } from "@/lib/sounds";
 import { speak } from "@/lib/tts";
+import {
+  isRepeatCounterEnabled,
+  REPEAT_COUNTER_EVENT,
+} from "@/lib/repeatCounter";
 import { calculateWpm } from "@/core/wpm";
 import {
   PRESET_CUSTOM_TEXTS,
@@ -109,7 +113,29 @@ export function CustomTextEngine({
 
   // Session-only global repeat counter (resets to 0 on page refresh or when changing text)
   const [globalRepeatCount, setGlobalRepeatCount] = useState(0);
+  const [showRepeatCounter, setShowRepeatCounter] = useState(true);
   const loopGlobalCountedRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => setShowRepeatCounter(isRepeatCounterEnabled());
+    queueMicrotask(sync);
+
+    const handleCustomEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        setShowRepeatCounter(detail.enabled);
+      } else {
+        sync();
+      }
+    };
+
+    window.addEventListener(REPEAT_COUNTER_EVENT, handleCustomEvent);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(REPEAT_COUNTER_EVENT, handleCustomEvent);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   const allCategories: CustomCategory[] = [...PRESET_CATEGORIES, ...customCategories];
 
@@ -1332,9 +1358,11 @@ export function CustomTextEngine({
                     </span>
                   </span>
 
-                  <span className="border-border/80 bg-card text-foreground rounded-full border px-3 py-1 text-xs font-black">
-                    Excerpt Repeated: {globalRepeatCount}x
-                  </span>
+                  {showRepeatCounter && (
+                    <span className="border-border/80 bg-card text-foreground rounded-full border px-3 py-1 text-xs font-black">
+                      Excerpt Repeated: {globalRepeatCount}x
+                    </span>
+                  )}
 
                   {loopReps.length > 0 && (
                     <span className="text-muted text-xs font-bold">
@@ -1423,16 +1451,20 @@ export function CustomTextEngine({
                   </span>
                 </div>
 
-                <div className="border-border h-8 w-[1px] border-r" />
+                {showRepeatCounter && (
+                  <>
+                    <div className="border-border h-8 w-[1px] border-r" />
 
-                <div className="flex flex-col">
-                  <span className="text-muted text-[10px] font-black uppercase tracking-wider">
-                    Repeated
-                  </span>
-                  <span className="text-primary text-2xl font-black">
-                    {globalRepeatCount}x
-                  </span>
-                </div>
+                    <div className="flex flex-col">
+                      <span className="text-muted text-[10px] font-black uppercase tracking-wider">
+                        Repeated
+                      </span>
+                      <span className="text-primary text-2xl font-black">
+                        {globalRepeatCount}x
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
@@ -1510,9 +1542,11 @@ export function CustomTextEngine({
                   <span className="border-primary/40 bg-primary/10 text-primary rounded-full border px-3 py-0.5 text-xs font-black uppercase tracking-wider">
                     Transcription Complete
                   </span>
-                  <span className="border-border/80 bg-background/80 text-foreground rounded-full border px-3 py-0.5 text-xs font-black">
-                    Total Repeats: {globalRepeatCount}x
-                  </span>
+                  {showRepeatCounter && (
+                    <span className="border-border/80 bg-background/80 text-foreground rounded-full border px-3 py-0.5 text-xs font-black">
+                      Total Repeats: {globalRepeatCount}x
+                    </span>
+                  )}
                 </div>
                 <h2 className="text-foreground text-2xl font-black sm:text-3xl">
                   Splendid Typing Session!

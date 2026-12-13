@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { PointsChip } from "@/components/gamification/PointsChip";
 import { StreakChip } from "@/components/gamification/StreakChip";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import { XIcon, UserIcon, GearIcon } from "@/components/ui/icons";
+import { calculateLevel } from "@/core/levels";
 import { cn } from "@/lib/cn";
 
 export type TopBarProps = {
@@ -29,6 +29,8 @@ export function TopBar({
   sticky = true,
   className,
 }: TopBarProps) {
+  const levelInfo = calculateLevel(points);
+
   return (
     <header
       className={cn(
@@ -88,10 +90,23 @@ export function TopBar({
         )}
 
         <StreakChip days={streak} />
-        <PointsChip points={points} />
+        <div
+          title={`Lv. ${levelInfo.level} ${levelInfo.title} • ${levelInfo.currentLevelXp}/${levelInfo.xpNeededForNextLevel} XP (${levelInfo.totalXp} total)`}
+          className="border-primary/40 bg-primary/10 flex items-center gap-2 rounded-full border px-3 py-1.5"
+        >
+          <span className="text-primary text-xs font-black whitespace-nowrap">
+            Lv. {levelInfo.level}
+          </span>
+          <div className="bg-border/70 h-2 w-14 overflow-hidden rounded-full sm:w-16">
+            <div
+              className="bg-primary h-full rounded-full transition-all duration-300"
+              style={{ width: `${levelInfo.progressPercent}%` }}
+            />
+          </div>
+        </div>
 
-        {!progress && (
-          <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1">
+          {!progress && (
             <Link
               href="/profile"
               aria-label="Learner Profile"
@@ -100,16 +115,16 @@ export function TopBar({
             >
               <UserIcon size={18} />
             </Link>
-            <Link
-              href="/settings"
-              aria-label="Settings"
-              title="Settings & Preferences"
-              className="text-muted hover:bg-border/40 hover:text-foreground inline-flex size-9 items-center justify-center rounded-xl transition-colors"
-            >
-              <GearIcon size={18} />
-            </Link>
-          </div>
-        )}
+          )}
+          <Link
+            href="/settings"
+            aria-label="Settings"
+            title="Settings & Preferences"
+            className="text-muted hover:bg-border/40 hover:text-foreground inline-flex size-9 items-center justify-center rounded-xl transition-colors"
+          >
+            <GearIcon size={18} />
+          </Link>
+        </div>
 
         {!hideThemeToggle && <ThemeToggle />}
       </div>
