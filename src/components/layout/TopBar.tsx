@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { StreakChip } from "@/components/gamification/StreakChip";
 import { ThemeToggle } from "@/components/layout/ThemeToggle";
+import { SettingsModalButton } from "@/components/layout/SettingsModalButton";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { XIcon, UserIcon, GearIcon } from "@/components/ui/icons";
+import { XIcon, UserIcon } from "@/components/ui/icons";
 import { calculateLevel } from "@/core/levels";
 import { cn } from "@/lib/cn";
 
@@ -116,14 +117,7 @@ export function TopBar({
               <UserIcon size={18} />
             </Link>
           )}
-          <Link
-            href="/settings"
-            aria-label="Settings"
-            title="Settings & Preferences"
-            className="text-muted hover:bg-border/40 hover:text-foreground inline-flex size-9 items-center justify-center rounded-xl transition-colors"
-          >
-            <GearIcon size={18} />
-          </Link>
+          <SettingsModalButton />
         </div>
 
         {!hideThemeToggle && <ThemeToggle />}

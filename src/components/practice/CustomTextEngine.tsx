@@ -1364,12 +1364,6 @@ export function CustomTextEngine({
                     </span>
                   )}
 
-                  {loopReps.length > 0 && (
-                    <span className="text-muted text-xs font-bold">
-                      Session Loop Reps: {loopReps.length}
-                    </span>
-                  )}
-
                   {lastRepFeedback && (
                     <span className="text-success-fg bg-success/10 rounded-full px-2.5 py-0.5 text-xs font-bold">
                       Rep #{lastRepFeedback.repNumber} done! {lastRepFeedback.netWpm} WPM • {lastRepFeedback.accuracy}%
