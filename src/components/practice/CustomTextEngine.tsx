@@ -53,7 +53,6 @@ import {
 
 const STORAGE_KEY_SAVED_TEXTS = "kalding_saved_custom_texts";
 const STORAGE_KEY_CUSTOM_CATEGORIES = "kalding_custom_categories";
-const STORAGE_KEY_PRESET_REPEAT_COUNTS = "kalding_preset_repeat_counts";
 
 export interface CustomTextEngineProps {
   initialPoints?: number;
@@ -119,18 +118,9 @@ export function CustomTextEngine({
     }
   });
 
-  // Global repeat counts for curated presets (stored in localStorage) and ad-hoc pasted text
-  const [presetRepeatCounts, setPresetRepeatCounts] = useState<Record<string, number>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY_PRESET_REPEAT_COUNTS);
-      const parsed = raw ? JSON.parse(raw) : {};
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      return {};
-    }
-  });
-  const [adhocRepeatCount, setAdhocRepeatCount] = useState(0);
+  // Session-only global repeat counter (resets to 0 on page refresh or when changing text)
+  const [globalRepeatCount, setGlobalRepeatCount] = useState(0);
+  const loopGlobalCountedRef = useRef(false);
 
   const allCategories: CustomCategory[] = [...PRESET_CATEGORIES, ...customCategories];
 
@@ -192,11 +182,6 @@ export function CustomTextEngine({
       ? normalizeCustomText(inputText)
       : inputText.replace(/[\u2022\u25E6\u2023\u2043\u2219\u25CF]/g, "-").trim(),
   );
-  const globalRepeatCount = editingSavedId
-    ? (savedTexts.find((s) => s.id === editingSavedId)?.practiceCount ?? 0)
-    : selectedPresetId
-      ? (presetRepeatCounts[selectedPresetId] ?? 0)
-      : adhocRepeatCount;
   const filteredSavedTexts = filterSavedTexts(
     savedTexts,
     savedCategoryFilter,
@@ -207,6 +192,7 @@ export function CustomTextEngine({
   const handleSelectPreset = (preset: CustomTextPreset) => {
     setEditingSavedId(null);
     setSelectedPresetId(preset.id);
+    setGlobalRepeatCount(0);
     setActiveTitle(preset.title);
     setInputTitle(preset.title);
     setInputCategory(preset.category);
@@ -217,6 +203,7 @@ export function CustomTextEngine({
   const handleSelectSavedText = (saved: SavedCustomText) => {
     setEditingSavedId(saved.id);
     setSelectedPresetId(saved.id);
+    setGlobalRepeatCount(0);
     setActiveTitle(saved.title);
     setInputTitle(saved.title);
     setInputCategory(normalizeSavedCategory(saved.category));
@@ -267,7 +254,7 @@ export function CustomTextEngine({
   const handleCancelEdit = () => {
     setEditingSavedId(null);
     setSelectedPresetId(null);
-    setAdhocRepeatCount(0);
+    setGlobalRepeatCount(0);
     setActiveTitle("Custom Paragraph");
     setInputTitle("");
     setInputText("");
@@ -356,12 +343,37 @@ export function CustomTextEngine({
     setTypedText("");
     setMistakeCount(0);
     startTimeRef.current = null;
+    loopGlobalCountedRef.current = false;
     setElapsedSeconds(0);
     setLiveWpm(0);
     setScoreResult(null);
     setFinalWpm(null);
     setStep("typing");
   };
+
+  // Increment session-only global repeat counter (resets on page refresh)
+  const recordGlobalExcerptRepeat = useCallback(
+    (netWpm: number) => {
+      setGlobalRepeatCount((prev) => prev + 1);
+
+      if (editingSavedId) {
+        setSavedTexts((prev) => {
+          const updated = prev.map((item) =>
+            item.id === editingSavedId
+              ? recordSavedTextPractice(item, netWpm)
+              : item,
+          );
+          try {
+            localStorage.setItem(STORAGE_KEY_SAVED_TEXTS, JSON.stringify(updated));
+          } catch (e) {
+            console.error("Failed to update practice stats:", e);
+          }
+          return updated;
+        });
+      }
+    },
+    [editingSavedId],
+  );
 
   // Finalize session, calculate XP, and persist stats
   const finalizeSession = useCallback(
@@ -373,6 +385,7 @@ export function CustomTextEngine({
       elapsedMs: number;
       errors: number;
       typedTextForAttempt: string;
+      skipRepeatIncrement?: boolean;
     }) => {
       const finalSec = Math.max(1, Math.round(params.elapsedMs / 1000));
       setElapsedSeconds(finalSec);
@@ -394,39 +407,9 @@ export function CustomTextEngine({
       playLevelUpSound();
       setStep("summary");
 
-      // Record global repeat count & best WPM
-      if (editingSavedId) {
-        setSavedTexts((prev) => {
-          const updated = prev.map((item) =>
-            item.id === editingSavedId
-              ? recordSavedTextPractice(item, params.netWpm)
-              : item,
-          );
-          try {
-            localStorage.setItem(STORAGE_KEY_SAVED_TEXTS, JSON.stringify(updated));
-          } catch (e) {
-            console.error("Failed to update practice stats:", e);
-          }
-          return updated;
-        });
-      } else if (selectedPresetId) {
-        setPresetRepeatCounts((prev) => {
-          const updated = {
-            ...prev,
-            [selectedPresetId]: (prev[selectedPresetId] ?? 0) + 1,
-          };
-          try {
-            localStorage.setItem(
-              STORAGE_KEY_PRESET_REPEAT_COUNTS,
-              JSON.stringify(updated),
-            );
-          } catch (e) {
-            console.error("Failed to update preset repeat count:", e);
-          }
-          return updated;
-        });
-      } else {
-        setAdhocRepeatCount((prev) => prev + 1);
+      // Record global repeat count & best WPM (unless already persisted during loop mode)
+      if (!params.skipRepeatIncrement) {
+        recordGlobalExcerptRepeat(params.netWpm);
       }
 
       // Save to database & update gamification if user is logged in
@@ -463,7 +446,7 @@ export function CustomTextEngine({
         }
       }
     },
-    [currentPoints, currentStreak, editingSavedId, selectedPresetId, supabase, userId],
+    [currentPoints, currentStreak, recordGlobalExcerptRepeat, supabase, userId],
   );
 
   // Switch paragraph in Paragraph Loop Mode
@@ -477,6 +460,7 @@ export function CustomTextEngine({
     setTypedText("");
     setMistakeCount(0);
     startTimeRef.current = null;
+    loopGlobalCountedRef.current = false;
     setElapsedSeconds(0);
     setLiveWpm(0);
     setLastRepFeedback(null);
@@ -500,6 +484,7 @@ export function CustomTextEngine({
       elapsedMs: totals.totalTimeMs,
       errors: totals.totalErrors,
       typedTextForAttempt: loopReps[loopReps.length - 1].typedText,
+      skipRepeatIncrement: loopGlobalCountedRef.current,
     });
   };
 
@@ -549,6 +534,15 @@ export function CustomTextEngine({
           accuracy: metrics.accuracy,
         });
 
+        // Immediately persist global excerpt repeat if 1-paragraph excerpt or completing the final paragraph
+        if (
+          loopParagraphs.length <= 1 ||
+          currentParagraphIndex >= loopParagraphs.length - 1
+        ) {
+          recordGlobalExcerptRepeat(metrics.netWpm);
+          loopGlobalCountedRef.current = true;
+        }
+
         playLevelUpSound();
         // Reset typing state immediately so the user can repeat right away
         setTypedText("");
@@ -572,9 +566,11 @@ export function CustomTextEngine({
     [
       currentParagraphIndex,
       finalizeSession,
+      loopParagraphs.length,
       loopReps,
       mistakeCount,
       paragraphLoopMode,
+      recordGlobalExcerptRepeat,
       targetText,
     ],
   );
@@ -655,6 +651,7 @@ export function CustomTextEngine({
     setTypedText("");
     setMistakeCount(0);
     startTimeRef.current = null;
+    loopGlobalCountedRef.current = false;
     setElapsedSeconds(0);
     setLiveWpm(0);
     setScoreResult(null);
@@ -1205,7 +1202,6 @@ export function CustomTextEngine({
                       const nextVal = current.substring(0, start) + cleaned + current.substring(end);
                       if (!editingSavedId) {
                         setSelectedPresetId(null);
-                        setAdhocRepeatCount(0);
                       }
                       if (!inputTitle) {
                         setActiveTitle("Custom Paragraph");
@@ -1219,7 +1215,6 @@ export function CustomTextEngine({
                   onChange={(e) => {
                     if (!editingSavedId) {
                       setSelectedPresetId(null);
-                      setAdhocRepeatCount(0);
                     }
                     if (!inputTitle) {
                       setActiveTitle("Custom Paragraph");

@@ -443,6 +443,19 @@ export function normalizeCustomText(
 }
 
 /**
+ * Generates a short deterministic hash key for normalized custom text
+ * so ad-hoc pasted excerpts can persist their repeat counts across refreshes.
+ */
+export function hashCustomText(text: string): string {
+  const normalized = normalizeCustomText(text);
+  let hash = 5381;
+  for (let i = 0; i < normalized.length; i++) {
+    hash = ((hash << 5) + hash + normalized.charCodeAt(i)) | 0;
+  }
+  return `adhoc-${(hash >>> 0).toString(36)}`;
+}
+
+/**
  * Splits normalized custom text into non-empty paragraphs for Paragraph Loop Mode.
  */
 export function splitIntoParagraphs(text: string): string[] {

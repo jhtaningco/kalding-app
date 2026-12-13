@@ -294,4 +294,14 @@ describe("validateCustomText and createSavedCustomText", () => {
     expect(totals.totalTimeMs).toBe(44000);
     expect(totals.totalErrors).toBe(2);
   });
+
+  it("hashes normalized text deterministically for ad-hoc repeat persistence", async () => {
+    const { hashCustomText } = await import("./customTyping");
+    const h1 = hashCustomText("Hello   world!\n\nSecond line.");
+    const h2 = hashCustomText("Hello world!\nSecond line.");
+    const h3 = hashCustomText("Different text altogether.");
+    expect(h1).toBe(h2);
+    expect(h1).not.toBe(h3);
+    expect(h1.startsWith("adhoc-")).toBe(true);
+  });
 });

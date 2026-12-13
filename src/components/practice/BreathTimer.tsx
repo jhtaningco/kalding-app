@@ -49,9 +49,11 @@ export function BreathTimer() {
   // Sync enabled state from localStorage + settings toggle events
   useEffect(() => {
     const sync = () => setEnabled(isBreathTimerEnabled());
-    sync();
-    // Read after mount to avoid a Next.js hydration mismatch
-    setIsOpen(readStoredOpen());
+    // Read after mount in a microtask to avoid hydration mismatch & cascading-render lint errors
+    queueMicrotask(() => {
+      sync();
+      setIsOpen(readStoredOpen());
+    });
 
     const handleCustomEvent = (e: Event) => {
       const detail = (e as CustomEvent<{ enabled?: boolean }>).detail;
