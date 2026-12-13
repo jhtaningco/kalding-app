@@ -1366,7 +1366,7 @@ export function CustomTextEngine({
 
                   {lastRepFeedback && (
                     <span className="text-success-fg bg-success/10 rounded-full px-2.5 py-0.5 text-xs font-bold">
-                      Rep #{lastRepFeedback.repNumber} done! {lastRepFeedback.netWpm} WPM • {lastRepFeedback.accuracy}%
+                      Done! {lastRepFeedback.netWpm} WPM • {lastRepFeedback.accuracy}%
                     </span>
                   )}
                 </div>

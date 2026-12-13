@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useTheme } from "@/hooks/useTheme";
 import {
@@ -70,11 +71,12 @@ export function SettingsModalButton() {
         <GearIcon size={18} />
       </button>
 
-      {isOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
-          onClick={() => setIsOpen(false)}
-        >
+      {isOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+            onClick={() => setIsOpen(false)}
+          >
           <div
             role="dialog"
             aria-modal="true"
@@ -237,8 +239,9 @@ export function SettingsModalButton() {
               </button>
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </>
   );
 }
