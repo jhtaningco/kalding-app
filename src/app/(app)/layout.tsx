@@ -11,6 +11,7 @@ import { ButtonLink } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { SpotifyFocusPlayer } from "@/components/music/SpotifyFocusPlayer";
 import { BreathTimer } from "@/components/practice/BreathTimer";
+import { PomodoroTimer } from "@/components/practice/PomodoroTimer";
 
 export const instant = false;
 
@@ -84,6 +85,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key`}
       <main className="flex flex-1 flex-col">{children}</main>
       <SpotifyFocusPlayer />
       <BreathTimer />
+      <PomodoroTimer />
     </div>
   );
 }

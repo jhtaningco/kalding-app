@@ -21,6 +21,10 @@ import {
   setRepeatCounterEnabled as saveRepeatCounterEnabled,
 } from "@/lib/repeatCounter";
 import {
+  isPomodoroEnabled as getPomodoroEnabled,
+  setPomodoroEnabled as savePomodoroEnabled,
+} from "@/lib/pomodoro";
+import {
   GearIcon,
   XIcon,
   SunIcon,
@@ -37,6 +41,7 @@ export function SettingsModalButton() {
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [breathTimerEnabled, setBreathTimerEnabled] = useState(false);
   const [repeatCounterEnabled, setRepeatCounterEnabled] = useState(true);
+  const [pomodoroEnabled, setPomodoroEnabled] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -45,6 +50,7 @@ export function SettingsModalButton() {
       setVoiceEnabled(getVoiceEnabled());
       setBreathTimerEnabled(getBreathTimerEnabled());
       setRepeatCounterEnabled(getRepeatCounterEnabled());
+      setPomodoroEnabled(getPomodoroEnabled());
     });
   }, [isOpen]);
 
@@ -218,6 +224,30 @@ export function SettingsModalButton() {
                 >
                   <RefreshIcon size={14} />
                   {repeatCounterEnabled ? "Shown" : "Hidden"}
+                </button>
+              </div>
+
+              {/* Show Pomodoro Timer */}
+              <div className="flex items-center justify-between border-t border-border/60 pt-2.5">
+                <div className="flex flex-col">
+                  <span className="text-sm font-bold">Pomodoro Timer</span>
+                  <span className="text-muted text-xs">Floating focus &amp; break countdown</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !pomodoroEnabled;
+                    setPomodoroEnabled(next);
+                    savePomodoroEnabled(next);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-xl border-2 px-3 py-1.5 text-xs font-black transition-colors ${
+                    pomodoroEnabled
+                      ? "border-success-border bg-success-bg text-success-fg"
+                      : "border-border bg-background text-muted"
+                  }`}
+                >
+                  <ClockIcon size={14} />
+                  {pomodoroEnabled ? "Shown" : "Hidden"}
                 </button>
               </div>
             </div>
