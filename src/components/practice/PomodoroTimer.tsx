@@ -220,45 +220,26 @@ export function PomodoroTimer() {
       aria-label="Pomodoro Focus Timer"
       className="fixed top-20 right-4 z-40 select-none print:hidden"
     >
-      {/* Collapsed Pill */}
+      {/* Collapsed Icon Button */}
       {!isOpen && (
-        <div className="border-border bg-card/95 text-foreground flex items-center gap-1.5 rounded-full border-2 py-1.5 pl-3 pr-1.5 shadow-lg backdrop-blur-md">
-          <button
-            type="button"
-            onClick={() => setIsOpen(true)}
-            className="flex items-center gap-2 text-left transition-opacity hover:opacity-85"
-            title="Open Pomodoro Timer"
-          >
+        <button
+          type="button"
+          onClick={() => setIsOpen(true)}
+          aria-label={`Open Pomodoro Timer (${formattedTime})`}
+          title={`Pomodoro Timer • ${getPomodoroPhaseLabel(state.phase)} ${formattedTime}`}
+          className={`border-border bg-card/95 hover:border-primary/80 hover:bg-card text-foreground relative flex size-11 items-center justify-center rounded-full border-2 shadow-lg backdrop-blur-md transition-all hover:scale-105 active:scale-95 ${
+            state.isRunning ? "border-primary/70 text-primary" : ""
+          }`}
+        >
+          <ClockIcon size={18} />
+          {state.isRunning && (
             <span
-              className={`size-2 rounded-full ${
-                state.isRunning
-                  ? state.phase === "focus"
-                    ? "bg-primary animate-pulse"
-                    : "bg-success-fg animate-pulse"
-                  : "bg-muted"
+              className={`absolute top-1.5 right-1.5 size-2 rounded-full animate-pulse ${
+                state.phase === "focus" ? "bg-primary" : "bg-success-fg"
               }`}
             />
-            <span className="text-muted text-[10px] font-black uppercase tracking-wider">
-              {state.phase === "focus" ? "Focus" : "Break"}
-            </span>
-            <span className="font-mono text-xs font-black tabular-nums">
-              {formattedTime}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleToggleRun}
-            className={`rounded-full px-2.5 py-1 text-[10px] font-black transition-colors ${
-              state.isRunning
-                ? "bg-border/60 text-foreground hover:bg-border"
-                : "bg-primary text-on-primary hover:bg-primary/90"
-            }`}
-            title={state.isRunning ? "Pause timer" : "Start timer"}
-          >
-            {state.isRunning ? "Pause" : "Start"}
-          </button>
-        </div>
+          )}
+        </button>
       )}
 
       {/* Expanded Card */}
