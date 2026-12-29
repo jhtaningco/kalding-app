@@ -304,4 +304,29 @@ describe("validateCustomText and createSavedCustomText", () => {
     expect(h1).not.toBe(h3);
     expect(h1.startsWith("adhoc-")).toBe(true);
   });
+
+  it("extracts punctuation-cleaned dictation words at cursor position", async () => {
+    const { getDictationWordAtCursor } = await import("./customTyping");
+    const text = `"Hello," world! (Test)`;
+
+    expect(getDictationWordAtCursor(text, 0)).toEqual({
+      wordIndex: 0,
+      spokenWord: "Hello",
+    });
+    // At the space after "Hello," (length 8) -> advances to "world"
+    expect(getDictationWordAtCursor(text, 8)).toEqual({
+      wordIndex: 1,
+      spokenWord: "world",
+    });
+    // Inside "world!" -> still word 1
+    expect(getDictationWordAtCursor(text, 10)).toEqual({
+      wordIndex: 1,
+      spokenWord: "world",
+    });
+    // At the space after "world!" (index 15) -> advances to "Test" without parens
+    expect(getDictationWordAtCursor(text, 15)).toEqual({
+      wordIndex: 2,
+      spokenWord: "Test",
+    });
+  });
 });

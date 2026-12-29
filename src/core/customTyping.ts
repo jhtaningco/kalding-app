@@ -443,6 +443,39 @@ export function normalizeCustomText(
 }
 
 /**
+ * Returns the word index and punctuation-cleaned spoken word at a given cursor position
+ * in targetText, for word-by-word dictation mode.
+ */
+export function getDictationWordAtCursor(
+  targetText: string,
+  cursorIndex: number,
+): { wordIndex: number; spokenWord: string } | null {
+  if (!targetText || cursorIndex >= targetText.length) return null;
+
+  const matches = Array.from(targetText.matchAll(/\S+/g));
+  if (matches.length === 0) return null;
+
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i];
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    if (cursorIndex <= end) {
+      // If cursor is right at the end of a word (on the space after it), advance to next word
+      const targetIdx =
+        cursorIndex === end && i + 1 < matches.length ? i + 1 : i;
+      const rawWord = matches[targetIdx][0];
+      const cleaned = rawWord.replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, "");
+      return {
+        wordIndex: targetIdx,
+        spokenWord: cleaned || rawWord,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
  * Generates a short deterministic hash key for normalized custom text
  * so ad-hoc pasted excerpts can persist their repeat counts across refreshes.
  */

@@ -25,6 +25,7 @@ import {
   filterSavedTexts,
   splitIntoParagraphs,
   aggregateLoopSession,
+  getDictationWordAtCursor,
   type CustomCategory,
   type CustomTextPreset,
   type SavedCustomText,
@@ -184,6 +185,15 @@ export function CustomTextEngine({
   const [finalWpm, setFinalWpm] = useState<{ netWpm: number; grossWpm: number; accuracy: number } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [dictationMode, setDictationMode] = useState(false);
+  const lastSpokenWordIndexRef = useRef(-1);
+
+  const speakWordAt = useCallback((text: string, cursor: number) => {
+    const info = getDictationWordAtCursor(text, cursor);
+    if (!info) return;
+    lastSpokenWordIndexRef.current = info.wordIndex;
+    speak(info.spokenWord, { rate: 0.95 });
+  }, []);
 
   // Live stats during typing
   const [liveWpm, setLiveWpm] = useState(0);
@@ -367,7 +377,14 @@ export function CustomTextEngine({
     setLiveWpm(0);
     setScoreResult(null);
     setFinalWpm(null);
+    lastSpokenWordIndexRef.current = -1;
     setStep("typing");
+    if (dictationMode) {
+      const firstTarget = paragraphLoopMode
+        ? (splitIntoParagraphs(preparedText)[0] ?? preparedText)
+        : preparedText;
+      speakWordAt(firstTarget, 0);
+    }
   };
 
   // Increment session-only global repeat counter (resets on page refresh)
@@ -464,6 +481,10 @@ export function CustomTextEngine({
     setElapsedSeconds(0);
     setLiveWpm(0);
     setLastRepFeedback(null);
+    lastSpokenWordIndexRef.current = -1;
+    if (dictationMode) {
+      speakWordAt(loopParagraphs[nextIndex], 0);
+    }
   };
 
   // Finish Paragraph Loop Mode session whenever the user decides
@@ -550,6 +571,10 @@ export function CustomTextEngine({
         startTimeRef.current = null;
         setElapsedSeconds(0);
         setLiveWpm(0);
+        lastSpokenWordIndexRef.current = -1;
+        if (dictationMode) {
+          speakWordAt(targetText, 0);
+        }
         return;
       }
 
@@ -587,6 +612,15 @@ export function CustomTextEngine({
     // If completed typing the whole paragraph
     if (value.length >= targetText.length && targetText.length > 0) {
       handleComplete(value);
+      return;
+    }
+
+    if (dictationMode) {
+      const info = getDictationWordAtCursor(targetText, value.length);
+      if (info && info.wordIndex !== lastSpokenWordIndexRef.current) {
+        lastSpokenWordIndexRef.current = info.wordIndex;
+        speak(info.spokenWord, { rate: 0.95 });
+      }
     }
   };
 
@@ -658,19 +692,31 @@ export function CustomTextEngine({
     setFinalWpm(null);
     setTabRestartHint(false);
     tabPressedRef.current = false;
+    lastSpokenWordIndexRef.current = -1;
+    let nextTarget = targetText;
     if (step === "summary" && paragraphLoopMode && loopParagraphs.length > 0) {
       setCurrentParagraphIndex(0);
       setLoopReps([]);
       setLastRepFeedback(null);
-      setTargetText(loopParagraphs[0]);
+      nextTarget = loopParagraphs[0];
+      setTargetText(nextTarget);
     }
     setStep("typing");
-  }, [loopParagraphs, paragraphLoopMode, step]);
+    if (dictationMode) {
+      speakWordAt(nextTarget, 0);
+    }
+  }, [dictationMode, loopParagraphs, paragraphLoopMode, speakWordAt, step, targetText]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Don't intercept when user is typing in form inputs on setup screen
       if (step === "setup") return;
+
+      if (step === "typing" && dictationMode && e.ctrlKey && e.code === "Space") {
+        e.preventDefault();
+        speakWordAt(targetText, typedText.length);
+        return;
+      }
 
       if (e.key === "Tab") {
         e.preventDefault();
@@ -1461,13 +1507,48 @@ export function CustomTextEngine({
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant={dictationMode ? "secondary" : "ghost"}
+                  size="sm"
+                  onClick={() => {
+                    const next = !dictationMode;
+                    setDictationMode(next);
+                    if (next) {
+                      speakWordAt(targetText, typedText.length);
+                    } else if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                      window.speechSynthesis.cancel();
+                    }
+                  }}
+                  title="Word-by-word dictation mode (speaks next word as you type)"
+                  className={`flex items-center gap-1.5 ${
+                    dictationMode ? "border-primary/60 text-primary" : ""
+                  }`}
+                >
+                  <SpeakerIcon size={15} className={dictationMode ? "text-primary" : ""} />
+                  <span>{dictationMode ? "Dictation: On" : "Dictation"}</span>
+                </Button>
+
+                {dictationMode && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => speakWordAt(targetText, typedText.length)}
+                    title="Replay current word (Ctrl + Space)"
+                    className="text-xs"
+                  >
+                    Replay
+                  </Button>
+                )}
+
                 <Button
                   type="button"
                   variant="ghost"
                   size="sm"
                   onClick={handleSpeakText}
-                  title="Listen to text"
+                  title="Listen to full text"
                   className="flex items-center gap-1.5"
                 >
                   <SpeakerIcon size={16} className={isSpeaking ? "text-primary animate-pulse" : ""} />
